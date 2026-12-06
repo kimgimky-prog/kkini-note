@@ -224,6 +224,7 @@ function render() {
     needsHtml = `<div class="need good"><b>모든 영양소를 채웠어요</b><span>오늘 식단 잘 챙겼어요.</span></div>`;
   }
   $("needs").innerHTML = needsHtml;
+  renderMiniGoals(rows, list, state.date === today);   // 맨 위 "오늘의 작은 목표" (아래 5-6번 부분)
 
   // (3) 영양소 충족도 막대
   $("factRows").innerHTML = rows.map((r) => `
@@ -760,6 +761,47 @@ $("weightBox").addEventListener("submit", (ev) => {
   if (!(n >= 30 && n <= 250)) { toast("30~250kg 사이로 적어 주세요."); return; }
   weights[state.date] = r1(n); saveWeights(); renderWeight(); toast("체중을 저장했어요.");
 });
+
+// ---------------------------------------------------------------------
+// 5-6. 오늘의 작은 목표
+//    - '오늘 부족한 것'과 같은 계산(rows)을 써요. 새로 저장하는 데이터는 없어요.
+//    - 부족한 양이 크면 한 번에 다 채우라고 하지 않고, 한 끼에 채울 만한 "작은 양"만 목표로 보여줘요.
+//      예) 단백질이 60g 부족해도 목표는 "단백질 20g 더". 먹고 나면 다음 작은 목표로 바뀌어요.
+//    - 오늘 날짜를 볼 때만 보여요 (지난 날짜에는 숨김).
+// ---------------------------------------------------------------------
+// 영양소별 "한 끼에 채울 만한 양"과 반올림 단위. 숫자를 바꾸면 목표 크기가 바뀌어요.
+const MINI_STEP = {
+  protein: { chunk: 20, round: 5 },   // 단백질 20g
+  fiber:   { chunk: 5,  round: 1 },   // 식이섬유 5g
+  carbs:   { chunk: 50, round: 10 },  // 탄수화물 50g
+  fat:     { chunk: 15, round: 5 },   // 지방 15g
+};
+function renderMiniGoals(rows, list, isToday) {
+  const box = $("miniGoals");
+  if (!isToday) { box.hidden = true; return; }
+  // 부족한 영양소만, 덜 채운 순서대로 2개까지
+  const lows = rows
+    .filter((r) => r.st.s === "low" && MINI_STEP[r.n.key])
+    .sort((a, b) => a.eaten / a.goal - b.eaten / b.goal)
+    .slice(0, 2);
+  let html = `<h2>오늘의 작은 목표</h2>`;
+  if (!lows.length) {
+    // 기록이 있는데 부족한 게 없으면 칭찬, 기록이 아예 없으면 숨김
+    if (!list.length) { box.hidden = true; return; }
+    html += `<div class="mgoal"><b>오늘 목표를 다 채웠어요</b><span>내일도 이렇게 챙겨 봐요.</span></div>`;
+  } else {
+    for (const r of lows) {
+      const step = MINI_STEP[r.n.key];
+      const missing = r.goal - r.eaten;
+      // 부족한 양과 한 끼 양 중 작은 쪽을 고르고, 보기 좋게 올림 (예: 17.3g → 20g)
+      const amount = Math.max(step.round, Math.ceil(Math.min(missing, step.chunk) / step.round) * step.round);
+      const tip = suggestionText(r.n.key, amount);
+      html += `<div class="mgoal"><b>${r.n.label} ${amount}${r.n.unit} 더</b>${tip ? `<span>${tip}</span>` : ""}</div>`;
+    }
+  }
+  box.innerHTML = html;
+  box.hidden = false;
+}
 
 // ---------------------------------------------------------------------
 // 6. 앱 시작 + 홈 화면 설치
