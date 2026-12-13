@@ -6,7 +6,7 @@
   - <body> 안쪽이 실제 화면이에요. 칸마다 id="..." 이름이 붙어 있고,
     app.js가 그 이름으로 칸을 찾아서 숫자를 채워 넣어요.
   - 맨 아래 <script>로 JavaScript 파일들을 순서대로 불러와요.
-    foods.js(음식 목록) → nutrition.js(목표 계산) → app.js(화면 동작)
+    foods.js(음식 목록) → nutrition.js(목표 계산) → app.js(화면 동작) → spend.js(소비 탭)
 ===================================================================== -->
 <html lang="ko">
 <head>
@@ -45,8 +45,16 @@
     </div>
   </header>
 
+  <!-- 탭: 식단 / 소비 (spend.js 맨 아래 showTab이 바꿔요) -->
+  <nav class="tabs" role="tablist" aria-label="화면 고르기">
+    <button type="button" role="tab" data-tab="food" aria-selected="true">식단</button>
+    <button type="button" role="tab" data-tab="spend" aria-selected="false">소비</button>
+  </nav>
+
   <div class="banner" id="installBanner" hidden></div>
 
+  <!-- ===== 식단 탭 (원래 화면 그대로) ===== -->
+  <div class="view" id="foodView">
   <!-- 오늘의 작은 목표: 부족한 영양소 중 1~2개를 "한 끼에 채울 만한 양"으로 보여줘요 (app.js renderMiniGoals) -->
   <section class="minigoals" id="miniGoals" aria-label="오늘의 작은 목표" hidden></section>
 
@@ -84,6 +92,10 @@
 
   <!-- 아침 · 점심 · 저녁 · 간식 -->
   <div id="meals"></div>
+  </div>
+
+  <!-- ===== 소비 탭 (소비 계획판, spend.js가 채워요) ===== -->
+  <div class="view" id="spendView" hidden></div>
 </div>
 
 <button class="fab" id="fab">+ 먹은 것 기록</button>
@@ -97,6 +109,7 @@
 <script src="foods.js"></script>
 <script src="nutrition.js"></script>
 <script src="app.js"></script>
+<script src="spend.js"></script>
 <!-- APP-END -->
 </body>
 </html>
