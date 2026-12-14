@@ -226,7 +226,7 @@ function render() {
     needsHtml = `<div class="need good"><b>모든 영양소를 채웠어요</b><span>오늘 식단 잘 챙겼어요.</span></div>`;
   }
   $("needs").innerHTML = needsHtml;
-  renderMiniGoals(rows, list, state.date === today);   // 맨 위 "오늘의 작은 목표" (아래 5-6번 부분)
+  renderMiniGoals(rows, list, state.date === today);   // 맨 위 "오늘의 목표" (아래 5-6번 부분)
 
   // (3) 영양소 충족도 막대
   $("factRows").innerHTML = rows.map((r) => `
@@ -971,10 +971,10 @@ $("weightBox").addEventListener("submit", (ev) => {
 });
 
 // ---------------------------------------------------------------------
-// 5-6. 오늘의 작은 목표
+// 5-6. 오늘의 목표
 //    - '오늘 부족한 것'과 같은 계산(rows)을 써요. 새로 저장하는 데이터는 없어요.
 //    - 부족한 양이 크면 한 번에 다 채우라고 하지 않고, 한 끼에 채울 만한 "작은 양"만 목표로 보여줘요.
-//      예) 단백질이 60g 부족해도 목표는 "단백질 20g 더". 먹고 나면 다음 작은 목표로 바뀌어요.
+//      예) 단백질이 60g 부족해도 목표는 "단백질 20g 더". 먹고 나면 다음 목표로 바뀌어요.
 //    - 오늘 날짜를 볼 때만 보여요 (지난 날짜에는 숨김).
 // ---------------------------------------------------------------------
 // 영양소별 "한 끼에 채울 만한 양"과 반올림 단위. 숫자를 바꾸면 목표 크기가 바뀌어요.
@@ -987,12 +987,12 @@ const MINI_STEP = {
 function renderMiniGoals(rows, list, isToday) {
   const box = $("miniGoals");
   if (!isToday) { box.hidden = true; return; }
-  // 부족한 영양소만, 덜 채운 순서대로 2개까지
+  // 부족한 영양소를 전부(최대 4개), 덜 채운 순서대로 보여줘요
+  //   (예전에는 2개까지만 보여줬는데, 부족한 걸 한눈에 다 보이게 바꿨어요)
   const lows = rows
     .filter((r) => r.st.s === "low" && MINI_STEP[r.n.key])
-    .sort((a, b) => a.eaten / a.goal - b.eaten / b.goal)
-    .slice(0, 2);
-  let html = `<h2>오늘의 작은 목표</h2>`;
+    .sort((a, b) => a.eaten / a.goal - b.eaten / b.goal);
+  let html = `<h2>오늘의 목표</h2>`;
   if (!lows.length) {
     // 기록이 있는데 부족한 게 없으면 칭찬, 기록이 아예 없으면 숨김
     if (!list.length) { box.hidden = true; return; }
@@ -1004,7 +1004,8 @@ function renderMiniGoals(rows, list, isToday) {
       // 부족한 양과 한 끼 양 중 작은 쪽을 고르고, 보기 좋게 올림 (예: 17.3g → 20g)
       const amount = Math.max(step.round, Math.ceil(Math.min(missing, step.chunk) / step.round) * step.round);
       const tip = suggestionText(r.n.key, amount);
-      html += `<div class="mgoal"><b>${r.n.label} ${amount}${r.n.unit} 더</b>${tip ? `<span>${tip}</span>` : ""}</div>`;
+      // 한 줄 = 왼쪽 "단백질 +20g", 오른쪽 추천 음식 (4개가 떠도 화면이 너무 길어지지 않게)
+      html += `<div class="mgoal row2"><b>${r.n.label} <em>+${amount}${r.n.unit}</em></b>${tip ? `<span>${tip}</span>` : ""}</div>`;
     }
   }
   box.innerHTML = html;
