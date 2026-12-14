@@ -1,0 +1,38 @@
+/* =====================================================================
+   onboard.css : 처음 켠 사람용 "사용 안내" 카드 모양 (onboard.js가 씀)
+   ---------------------------------------------------------------------
+   색은 style.css 맨 위 :root 변수(--accent 등)를 그대로 써서
+   다크 모드에서도 자동으로 맞춰져요.
+   z-index 30 : 내 기준 창(20)보다 위, 알림 토스트(40)보다 아래
+   ===================================================================== */
+.ob-scrim{position:fixed;inset:0;z-index:30;background:color-mix(in srgb,#000 55%,transparent);
+  display:flex;align-items:center;justify-content:center;padding:16px}
+.ob-card{width:100%;max-width:440px;max-height:calc(100% - 16px);overflow-y:auto;background:var(--bg);
+  border-radius:20px;padding:18px 18px 16px;display:flex;flex-direction:column;gap:10px;
+  box-shadow:0 12px 40px color-mix(in srgb,#000 35%,transparent)}
+.ob-top{display:flex;align-items:center;justify-content:space-between;min-height:32px}
+.ob-count{font-family:var(--mono);font-size:12.5px;color:var(--muted)}
+.ob-skip{border:0;background:none;color:var(--muted);font-size:13.5px;padding:6px 4px;text-decoration:underline}
+.ob-icon{font-size:40px;line-height:1}
+.ob-card h3{margin:0;font-family:var(--display);font-weight:400;font-size:25px;line-height:1.25}
+.ob-body{display:flex;flex-direction:column;gap:10px;font-size:14.5px}
+.ob-body p{margin:0}
+.ob-list,.ob-steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+.ob-steps li::marker{font-family:var(--mono);font-weight:600;color:var(--accent)}
+.ob-chip{display:inline-block;background:var(--accent);color:var(--accent-ink);border-radius:999px;
+  padding:1px 10px;font-weight:600;font-size:13.5px;white-space:nowrap}
+.ob-box{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;
+  display:flex;flex-direction:column;gap:4px;font-size:14px}
+.ob-boxtitle{font-size:13px}
+.ob-warn{background:var(--low-soft);border-color:color-mix(in srgb,var(--low) 40%,transparent)}
+.ob-warn .ob-boxtitle{color:var(--low)}
+.ob-done{color:var(--ok);font-weight:600}
+.ob-install{width:100%}
+.ob-more{font-size:13.5px}
+.ob-more summary{color:var(--muted);cursor:pointer;padding:4px 0}
+.ob-more p{margin:6px 0 0}
+.ob-dots{display:flex;justify-content:center;gap:6px;padding-top:4px}
+.ob-dots i{width:7px;height:7px;border-radius:50%;background:var(--line);transition:width .2s}
+.ob-dots i.on{width:20px;border-radius:4px;background:var(--accent)}
+.ob-nav{display:grid;grid-template-columns:1fr 2fr;gap:8px}
+.ob-nav .btn{width:100%}
