@@ -9,9 +9,22 @@
 //   - 이 저장소는 누구나 볼 수 있는 공개 저장소라서, 아래 기본값은 전부 0이에요.
 //     실제 금액은 앱에서 직접 넣으면 폰에만 저장돼요.
 //
+// ▶ 달마다 계획 바꾸기 (2026-12 추가)
+//   - 맨 위 ‹ 12월 › 로 달을 넘기면 화면 전체(월급 계산판 + 매달 점검)가 그 달 것으로 바뀌어요.
+//   - 그 달에 계획(월급·항목 금액)을 고치면, 그 달 칸 months["2026-12"].p 에 따로 저장돼요.
+//   - 따로 정하지 않은 달은 "그 전 달 중 가장 가까운 달"의 계획을 이어 써요.
+//     그런 달이 하나도 없으면 예전에 쓰던 계획(S.salary, S.items = "처음 계획")을 그대로 써요.
+//   - 그래서 예전에 저장한 값은 하나도 바뀌거나 지워지지 않아요. 새 칸(p)만 더해져요.
+//
+// ▶ A안/B안 없애고 하나로 (2026-12 추가)
+//   - 예전에는 항목마다 A안 금액(A), B안 금액(B)이 따로 있었어요. 이제는 금액 하나(v)만 써요.
+//   - 처음 열 때 v가 없으면, 예전에 고르고 있던 안(plan)의 금액을 v로 옮겨요.
+//     고르지 않았던 안에만 있던 항목(예: B안을 골랐다면 차 대출)은 0으로 시작해요.
+//   - 예전 A·B 금액은 지우지 않고 저장 칸에 그대로 남겨 둬요(화면에만 안 보여요).
+//
 // 크게 5부분이에요.
 //   1. 기본값과 저장
-//   2. 계산 (남는 돈, 저축률, 인상분 배분, 청약 잔액)
+//   2. 계산 (달별 계획 찾기, 남는 돈, 저축률, 인상분 배분, 청약 잔액)
 //   3. 화면 만들기 (입력 칸이 있는 뼈대)
 //   4. 숫자만 다시 채우기 (입력하는 동안 칸이 깜빡이지 않게)
 //   5. 입력 처리 + 탭 바꾸기
@@ -26,35 +39,49 @@
 const SPEND_KEY = "kkini-note.spend.v1";
 const TAB_KEY = "kkini-note.tab";   // 마지막으로 본 탭 (식단/소비)
 
-// 항목 목록. A = A안 금액, B = B안 금액 (만원). null 이면 그 안에는 없는 항목이에요.
-//   save: 1 → 저축으로 셈,  car: 1 → 차 관련 항목 표시
+// 항목 목록. v = 계획 금액 (만원).
+//   save: 1 → 저축으로 셈,  inv: 1 → 투자 항목 표시(저축으로도 셈),  car: 1 → 차 관련 항목 표시
+//   새 항목을 더해도 예전 데이터는 그대로예요. 저장 칸에 없는 항목은 0으로 시작해요.
 function defaultItems() {
   return [
-    { id: "rent",    name: "월세·관리비",       A: 0, B: 0 },
-    { id: "food",    name: "식비",              A: 0, B: 0 },
-    { id: "trans",   name: "교통·기름값",       A: 0, B: 0 },
-    { id: "tel",     name: "통신·구독",         A: 0, B: 0 },
-    { id: "ins",     name: "보험",              A: 0, B: 0 },
-    { id: "life",    name: "생활·경조사",       A: 0, B: 0 },
-    { id: "sub",     name: "청약통장",          A: 0, B: 0, save: 1 },
-    { id: "hi",      name: "고금리 상품",       A: 0, B: 0, save: 1 },
-    { id: "carloan", name: "차 대출 상환",      A: 0, B: null, car: 1 },
-    { id: "carkeep", name: "차 보험·세금·정비", A: 0, B: null, car: 1 },
-    { id: "emer",    name: "비상금",            A: null, B: 0 },
-    { id: "fun",     name: "여가·자기계발",     A: null, B: 0 },
+    { id: "rent",    name: "월세·관리비",       v: 0 },
+    { id: "food",    name: "식비",              v: 0 },
+    { id: "trans",   name: "교통·기름값",       v: 0 },
+    { id: "tel",     name: "통신·구독",         v: 0 },
+    { id: "ins",     name: "보험",              v: 0 },
+    { id: "life",    name: "생활·경조사",       v: 0 },
+    { id: "sub",     name: "청약통장",          v: 0, save: 1 },
+    { id: "hi",      name: "고금리 상품",       v: 0, save: 1 },
+    { id: "bond",    name: "채권",              v: 0, save: 1, inv: 1 },
+    { id: "gold",    name: "금",                v: 0, save: 1, inv: 1 },
+    { id: "stock",   name: "주식",              v: 0, save: 1, inv: 1 },
+    { id: "carloan", name: "차 대출 상환",      v: 0, car: 1 },
+    { id: "carkeep", name: "차 보험·세금·정비", v: 0, car: 1 },
+    { id: "emer",    name: "비상금",            v: 0 },
+    { id: "fun",     name: "여가·자기계발",     v: 0 },
   ];
+}
+// 예전 A안/B안 시절에 한쪽 안에만 있던 항목 (옛 데이터를 옮길 때만 써요)
+const OLD_ONLY = { carloan: "A", carkeep: "A", emer: "B", fun: "B" };
+// 옛 항목 하나(x = {A, B, v?})에서 금액 하나(v)를 꺼내요.
+//   v가 이미 있으면 그대로, 없으면 그때 고르고 있던 안(plan)의 금액. 그 안에 없던 항목이면 0.
+function migrateV(id, x, plan) {
+  if (!x) return 0;
+  if (x.v !== undefined) return num(x.v);
+  const pl = plan === "A" ? "A" : "B";
+  return OLD_ONLY[id] && OLD_ONLY[id] !== pl ? 0 : num(x[pl]);
 }
 const thisMonth = () => ymd(new Date()).slice(0, 7);    // "2026-12"
 function defaultSpend() {
   return {
     salary: 0,            // 이번 월급 (세후, 만원)
     base: 0,              // 기준 월급: 이보다 늘어난 만큼을 "인상분"으로 봐요
-    plan: "B",            // 지금 보고 있는 안 (A/B)
     ratios: { bond: 0, gold: 0, stock: 0 },   // 인상분 배분 비율(%)
     items: defaultItems(),
     sub: { start: 0, from: thisMonth(), goal: 0 },   // 청약통장: 시작 잔액, 그 잔액 기준 달, 목표 잔액
     memo: "",             // 내 메모 (목표, 가정, 규칙 등)
-    months: {},           // 달별 점검 { "2026-12": { sal, actual: {항목id: 금액}, chk: {}, memo } }
+    months: {},           // 달별 점검 { "2026-12": { sal, actual: {항목id: 금액}, chk: {}, memo, p } }
+                          //   p (있을 때만) = 그 달에 따로 정한 계획 { salary, items: {항목id: {v}} }
   };
 }
 
@@ -70,14 +97,31 @@ function cleanSpend(s) {
   out.ratios = { ...d.ratios, ...(s.ratios || {}) };
   out.sub = { ...d.sub, ...(s.sub || {}) };
   out.months = s.months && typeof s.months === "object" ? s.months : {};
-  // 항목: 기본 목록 순서를 따르고, 저장된 금액이 있으면 그 금액을 써요
+  // 항목: 기본 목록 순서를 따르고, 저장된 금액이 있으면 그 금액을 써요.
+  //   예전 A·B 금액(m.A, m.B)은 지우지 않고 같이 넣어 둬요(혹시 필요할 때 되찾을 수 있게).
   const saved = Array.isArray(s.items) ? s.items : [];
   out.items = d.items.map((it) => {
     const m = saved.find((x) => x && x.id === it.id);
-    return m ? { ...it, A: it.A === null ? null : num(m.A), B: it.B === null ? null : num(m.B) } : it;
+    if (!m) return it;
+    const keep = {};
+    if (m.A !== undefined) keep.A = m.A;
+    if (m.B !== undefined) keep.B = m.B;
+    return { ...it, ...keep, v: migrateV(it.id, m, s.plan) };
   });
-  if (out.plan !== "A" && out.plan !== "B") out.plan = "B";
+  // 달마다 따로 정한 계획(p)도 모양을 정리해요. 이상한 값이면 그 달만 p를 빼요(점검 기록은 그대로).
+  for (const k of Object.keys(out.months)) {
+    const m = out.months[k];
+    if (!m || typeof m !== "object") { delete out.months[k]; continue; }
+    if (m.p) { const c = cleanPlan(m.p); if (c) m.p = c; else delete m.p; }
+  }
   return out;
+}
+// 달별 계획 하나 정리: 금액은 숫자로, 빠진 항목은 0으로 채워요
+function cleanPlan(p) {
+  if (!p || typeof p !== "object") return null;
+  const items = {};
+  for (const it of defaultItems()) items[it.id] = { v: migrateV(it.id, p.items && p.items[it.id], p.plan) };
+  return { salary: num(p.salary), items };
 }
 let S = defaultSpend();
 try { S = cleanSpend(JSON.parse(localStorage.getItem(SPEND_KEY))); } catch {}
@@ -86,7 +130,7 @@ function saveSpend() {
   // 아무것도 안 적힌 달은 지워서 기록 목록이 지저분해지지 않게 해요
   for (const k of Object.keys(S.months)) {
     const m = S.months[k];
-    const empty = isBlank(m.sal) && !m.memo && !Object.values(m.actual || {}).some((v) => !isBlank(v)) && !Object.values(m.chk || {}).some(Boolean);
+    const empty = !m.p && isBlank(m.sal) && !m.memo && !Object.values(m.actual || {}).some((v) => !isBlank(v)) && !Object.values(m.chk || {}).some(Boolean);
     if (empty && k !== curMonth) delete S.months[k];
   }
   try { localStorage.setItem(SPEND_KEY, JSON.stringify(S)); }
@@ -100,23 +144,57 @@ function spendRestore(obj) { S = cleanSpend(obj); saveSpend(); renderSpend(); }
 // ---------------------------------------------------------------------
 // 2. 계산
 // ---------------------------------------------------------------------
-const active = () => S.items.filter((i) => i[S.plan] !== null);   // 지금 안(A/B)에 있는 항목만
-let curMonth = thisMonth();                                         // 매달 점검에서 보고 있는 달
+let curMonth = thisMonth();                                         // 지금 보고 있는 달 (맨 위 ‹ › 로 바꿔요)
 const monthOf = (k) => S.months[k] || { sal: "", actual: {}, chk: {}, memo: "" };
 function monthForEdit() {
   if (!S.months[curMonth]) S.months[curMonth] = { sal: "", actual: {}, chk: {}, memo: "" };
-  return S.months[curMonth];
+  const m = S.months[curMonth];
+  if (!m.actual) m.actual = {};
+  if (!m.chk) m.chk = {};
+  return m;
 }
 
+// 달 글자 계산: addMonth("2026-12", 1) → "2027-01"
+function addMonth(k, d) {
+  const [y, m] = k.split("-").map(Number);
+  const t = y * 12 + (m - 1) + d;
+  return Math.floor(t / 12) + "-" + String(t % 12 + 1).padStart(2, "0");
+}
+const monthName = (k) => { const [y, m] = k.split("-").map(Number); return `${y}년 ${m}월`; };
+
+// --- 달별 계획 찾기 ---
+// 그 달(k)에 쓸 계획이 어느 달에 저장돼 있는지: k와 같거나 앞선 달 중 p가 있는 가장 늦은 달. 없으면 null(처음 계획)
+function planKeyFor(k) {
+  return Object.keys(S.months).filter((x) => x <= k && S.months[x].p).sort().pop() || null;
+}
+// 처음 계획: 달별 기능이 생기기 전에 쓰던 값(S.salary, S.items)을 달별 계획 모양으로 보여줘요
+function basePlan() {
+  const items = {};
+  for (const i of S.items) items[i.id] = { v: i.v };
+  return { salary: S.salary, items };
+}
+// 그 달에 쓸 계획 (읽기용)
+function planFor(k) { const pk = planKeyFor(k); return pk ? S.months[pk].p : basePlan(); }
+// 지금 달의 계획을 고치기 직전에 불러요: 이 달에 따로 정한 계획이 없으면, 이어 쓰던 계획을 복사해서 만들어요
+function planForEdit() {
+  const m = monthForEdit();
+  if (!m.p) m.p = cleanPlan(JSON.parse(JSON.stringify(planFor(curMonth))));
+  return m.p;
+}
+// 계획 pl에서 항목 i의 금액
+const amt = (i, pl) => num(((pl.items || {})[i.id] || {}).v);
+const activeIn = () => S.items;   // 화면에 보일 항목 (지금은 전부)
+
 function spCalc() {
-  const sal = num(S.salary);
-  const its = active();
-  const sum = its.reduce((a, i) => a + num(i[S.plan]), 0);
+  const pl = planFor(curMonth);
+  const sal = num(pl.salary);
+  const its = activeIn(pl);
+  const sum = its.reduce((a, i) => a + amt(i, pl), 0);
   const left = sal - sum;                                         // 남는 돈 = 월급 − 항목 합계
   const raise = Math.max(0, Math.min(left, sal - num(S.base)));   // 인상분: 기준 월급보다 늘어난 남는 돈
   // 저축 = 저축 항목(청약·고금리) + 남는 돈(남으면 전부 모은다고 봐요)
-  const save = its.filter((i) => i.save).reduce((a, i) => a + num(i[S.plan]), 0) + Math.max(0, left);
-  return { sal, its, sum, left, raise, save };
+  const save = its.filter((i) => i.save).reduce((a, i) => a + amt(i, pl), 0) + Math.max(0, left);
+  return { pl, sal, its, sum, left, raise, save };
 }
 
 // 청약 잔액(추정) = 시작 잔액 + 시작 달부터 점검표에 적은 '청약통장' 실제 납입액
@@ -137,15 +215,26 @@ const CHECKS = [
 const SP_COL = ["#2f5d8a", "#4a7bb0", "#7a9cc4", "#8a94a6", "#b07a2a", "#cf9e55", "#1e6b47", "#3d9a6c", "#b4473a", "#d6786a", "#6b7489", "#9aa3b6"];
 
 // ---------------------------------------------------------------------
-// 3. 화면 만들기 (입력 칸이 있는 뼈대). A/B안이나 점검할 달을 바꿀 때 다시 만들어요.
+// 3. 화면 만들기 (입력 칸이 있는 뼈대). 보는 달을 바꿀 때 다시 만들어요.
 // ---------------------------------------------------------------------
 function renderSpend() {
   const box = $("spendView");
   const m = monthOf(curMonth);
+  const pl = planFor(curMonth);
+  const its = activeIn(pl);
+  const now = thisMonth();
+  const tag = curMonth === now ? "이번 달" : curMonth === addMonth(now, -1) ? "지난달" : curMonth === addMonth(now, 1) ? "다음 달" : "";
   const numIn = (attr, val, label, step = "1") =>
     `<input class="num" type="number" inputmode="decimal" step="${step}" ${attr} value="${isBlank(val) ? "" : esc(val)}" aria-label="${esc(label)}">`;
 
   box.innerHTML = `
+  <section class="sp-monthbar" aria-label="달 고르기">
+    <button type="button" class="iconbtn" data-mstep="-1" aria-label="이전 달">‹</button>
+    <div class="sp-mlabel"><b>${monthName(curMonth)}</b>${tag ? `<small>${tag}</small>` : ""}</div>
+    <button type="button" class="iconbtn" data-mstep="1" aria-label="다음 달">›</button>
+    ${curMonth === now ? "" : '<button type="button" class="todaybtn" data-mnow="1">이번 달로</button>'}
+  </section>
+
   <section class="sp-card sp-stats" aria-label="요약">
     <div><b id="sp-rate">–</b><span>저축률</span></div>
     <div><b id="sp-subbal">–</b><span>청약 잔액(추정)</span></div>
@@ -153,23 +242,20 @@ function renderSpend() {
   </section>
 
   <section class="sp-card" aria-labelledby="spCalcTitle">
-    <h2 id="spCalcTitle">월급 계산판 <small>단위 만원</small></h2>
-    <label class="sp-salary">이번 월급 (세후)${numIn('id="sp-salary"', S.salary || "", "이번 월급")}</label>
-    <div class="unitswitch sp-seg" role="group" aria-label="안 선택">
-      <button type="button" data-plan="A" aria-pressed="${S.plan === "A"}">A안 · 중고차 대출</button>
-      <button type="button" data-plan="B" aria-pressed="${S.plan === "B"}">B안 · 차 없음</button>
-    </div>
+    <h2 id="spCalcTitle">${monthName(curMonth).split(" ")[1]} 월급 계산판 <small>단위 만원</small></h2>
+    <div class="sp-src" id="sp-src"><span id="sp-srctxt"></span><button type="button" class="addmini" id="sp-unown" hidden>따로 정한 것 지우기</button></div>
+    <label class="sp-salary">이 달 월급 (세후)${numIn('id="sp-salary"', pl.salary || "", "이 달 월급")}</label>
     <table class="sp-table">
       <thead><tr><th>항목</th><th class="n">계획</th><th class="n">비율</th></tr></thead>
-      <tbody>${active().map((i) => `<tr><td>${esc(i.name)}${i.save ? '<span class="chip-s ok">저축</span>' : ""}${i.car ? '<span class="chip-s low">차</span>' : ""}</td>
-        <td class="n">${numIn(`data-item="${i.id}"`, num(i[S.plan]), i.name + " 계획")}</td><td class="n" id="sp-pct-${i.id}"></td></tr>`).join("")}</tbody>
+      <tbody>${its.map((i) => `<tr><td>${esc(i.name)}${i.inv ? '<span class="chip-s ok">투자</span>' : i.save ? '<span class="chip-s ok">저축</span>' : ""}${i.car ? '<span class="chip-s low">차</span>' : ""}</td>
+        <td class="n">${numIn(`data-item="${i.id}"`, amt(i, pl), i.name + " 계획")}</td><td class="n" id="sp-pct-${i.id}"></td></tr>`).join("")}</tbody>
       <tfoot><tr><td>항목 합계</td><td class="n" id="sp-sum"></td><td class="n" id="sp-sumpct"></td></tr></tfoot>
     </table>
 
     <div class="sp-result" id="sp-result">
       <span class="label">남는 돈 (월급 − 항목 합계)</span>
       <span class="sp-left num" id="sp-left">0</span>
-      <p class="err" id="sp-warn" hidden>계획 항목이 월급보다 많아요. 항목을 줄이거나 A/B안을 바꿔 보세요.</p>
+      <p class="err" id="sp-warn" hidden>계획 항목이 월급보다 많아요. 항목 금액을 줄여 보세요.</p>
       <div class="sp-strip" id="sp-strip" aria-hidden="true"></div>
       <div class="sp-key" id="sp-key"></div>
     </div>
@@ -183,17 +269,17 @@ function renderSpend() {
     <label class="sp-inline">기준 월급 ${numIn('id="sp-base"', S.base || "", "기준 월급")} 만원보다 늘어난 남는 돈을 나눠요</label>
     <div class="sp-alloc">${[["bond", "채권"], ["gold", "금"], ["stock", "주식"]].map(([k, n]) =>
       `<label>${n} 비율(%)${numIn(`data-ratio="${k}"`, num(S.ratios[k]) || "", n + " 비율", "5")}<span>매달 <b class="num" id="sp-al-${k}"></b>만원</span></label>`).join("")}</div>
+    <p class="hint">여기서 나온 금액을 위 표의 채권·금·주식 칸에 넣으면, 매달 점검에서 실제로 산 금액과 비교할 수 있어요.</p>
   </section>
 
   <section class="sp-card" aria-labelledby="spMonthTitle">
-    <h2 id="spMonthTitle">매달 점검 <small>월말에 실제 쓴 돈을 넣고 계획과 비교</small></h2>
+    <h2 id="spMonthTitle">${monthName(curMonth).split(" ")[1]} 점검 <small>월말에 실제 쓴 돈을 넣고 계획과 비교</small></h2>
     <div class="form">
-      <label>점검할 달<input type="month" id="sp-month" value="${curMonth}"></label>
-      <label>실제 받은 월급${numIn('id="sp-actsal"', m.sal, "실제 받은 월급", "0.1")}</label>
+      <label class="full">실제 받은 월급${numIn('id="sp-actsal"', m.sal, "실제 받은 월급", "0.1")}</label>
     </div>
     <table class="sp-table">
       <thead><tr><th>항목</th><th class="n">계획</th><th class="n">실제</th><th class="n">차이</th></tr></thead>
-      <tbody>${active().map((i) => `<tr><td>${esc(i.name)}</td><td class="n num">${fm(num(i[S.plan]))}</td>
+      <tbody>${its.map((i) => `<tr><td>${esc(i.name)}</td><td class="n num">${fm(amt(i, pl))}</td>
         <td class="n">${numIn(`data-act="${i.id}"`, (m.actual || {})[i.id], i.name + " 실제", "0.1")}</td><td class="n num" id="sp-diff-${i.id}"></td></tr>`).join("")}</tbody>
       <tfoot><tr><td>합계</td><td class="n num" id="sp-mplan"></td><td class="n num" id="sp-mact"></td><td class="n num" id="sp-mdiff"></td></tr></tfoot>
     </table>
@@ -203,7 +289,7 @@ function renderSpend() {
   </section>
 
   <section class="sp-card" aria-labelledby="spHistTitle">
-    <h2 id="spHistTitle">지난 점검 기록 <small>달을 누르면 위 점검표로 불러와요</small></h2>
+    <h2 id="spHistTitle">지난 점검 기록 <small>달을 누르면 그 달로 넘어가요</small></h2>
     <div class="sp-scroll"><table class="sp-table sp-hist">
       <thead><tr><th>달</th><th class="n">월급</th><th class="n">지출</th><th class="n">계획 대비</th><th class="n">청약</th><th class="n">체크</th></tr></thead>
       <tbody id="sp-hist"></tbody>
@@ -231,9 +317,14 @@ function setText(id, txt, cls) { const el = $(id); if (!el) return; el.textConte
 
 function updateSpend() {
   if (!$("sp-sum")) return;
-  const c = spCalc();
+  const c = spCalc(), pl = c.pl;
+  // (0) 이 달 계획이 어디서 왔는지 알려줘요
+  const pk = planKeyFor(curMonth);
+  setText("sp-srctxt", pk === curMonth ? "이 달 계획은 따로 정했어요. 다음 달들도 따로 안 정하면 이 계획을 이어 써요."
+    : (pk ? `${monthName(pk)} 계획을 이어 쓰는 중이에요.` : "처음 계획을 쓰는 중이에요.") + " 여기서 고치면 이 달부터 바뀌어요.");
+  $("sp-unown").hidden = pk !== curMonth;
   // (1) 계산판
-  for (const i of c.its) setText("sp-pct-" + i.id, c.sal ? fm(num(i[S.plan]) / c.sal * 100) + "%" : "–");
+  for (const i of c.its) setText("sp-pct-" + i.id, c.sal ? fm(amt(i, pl) / c.sal * 100) + "%" : "–");
   setText("sp-sum", fm(c.sum));
   setText("sp-sumpct", c.sal ? fm(c.sum / c.sal * 100) + "%" : "–");
   setText("sp-left", fm(c.left) + "만원");
@@ -241,7 +332,7 @@ function updateSpend() {
   $("sp-warn").hidden = !(c.left < 0);
   // 띠 그래프: 항목마다 월급에서 차지하는 만큼 칸을 나눠요
   const tot = Math.max(c.sal, c.sum) || 1;
-  const segs = c.its.map((i, k) => ({ n: i.name, v: num(i[S.plan]), c: SP_COL[k % SP_COL.length] }));
+  const segs = c.its.map((i, k) => ({ n: i.name, v: amt(i, pl), c: SP_COL[k % SP_COL.length] }));
   if (c.left > 0) segs.push({ n: "남는 돈", v: c.left, c: "var(--accent)" });
   const shown = segs.filter((s) => s.v > 0);
   $("sp-strip").innerHTML = shown.map((s) => `<div style="flex:0 0 ${s.v / tot * 100}%;background:${s.c}">${s.v / tot > 0.08 ? fm(s.v) : ""}</div>`).join("");
@@ -256,7 +347,7 @@ function updateSpend() {
   // (2) 맨 위 요약
   setText("sp-rate", c.sal ? fm(c.save / c.sal * 100) + "%" : "–");
   const bal = subBalance(), goal = num(S.sub.goal);
-  const perMonth = num((S.items.find((i) => i.id === "sub") || {})[S.plan]);
+  const perMonth = num(amt(S.items.find((i) => i.id === "sub"), pl));
   setText("sp-subbal", fm(bal) + "만");
   setText("sp-subleft", !goal ? "–" : bal >= goal ? "달성" : perMonth > 0 ? Math.ceil((goal - bal) / perMonth) + "개월" : "–");
 
@@ -264,7 +355,7 @@ function updateSpend() {
   const m = monthOf(curMonth);
   let P = 0, A = 0, PF = 0, has = false;
   for (const i of c.its) {
-    const p = num(i[S.plan]), raw = (m.actual || {})[i.id];
+    const p = amt(i, pl), raw = (m.actual || {})[i.id];
     P += p;
     if (isBlank(raw)) { setText("sp-diff-" + i.id, "–", "n num"); continue; }
     const a = num(raw), d = a - p;
@@ -278,13 +369,14 @@ function updateSpend() {
   setText("sp-mdiff", has ? (D > 0 ? "+" : "") + fm(D) : "–", "n num " + (has ? (D > 0 ? "sp-bad" : "sp-good") : ""));
 
   // (4) 지난 점검 기록
+  //     그 달의 계획과 비교해요 (달마다 계획이 다를 수 있어서)
   const ks = Object.keys(S.months).sort().reverse();
   $("sp-hist").innerHTML = ks.length ? ks.map((k) => {
-    const mm = S.months[k], act = mm.actual || {};
-    const filled = active().filter((i) => !isBlank(act[i.id]));
-    const AA = filled.reduce((x, i) => x + num(act[i.id]), 0), PP = filled.reduce((x, i) => x + num(i[S.plan]), 0);
+    const mm = S.months[k], act = mm.actual || {}, kp = planFor(k);
+    const filled = activeIn(kp).filter((i) => !isBlank(act[i.id]));
+    const AA = filled.reduce((x, i) => x + num(act[i.id]), 0), PP = filled.reduce((x, i) => x + amt(i, kp), 0);
     const done = CHECKS.filter(([ck]) => (mm.chk || {})[ck]).length;
-    return `<tr><td><button class="addmini" data-goto="${esc(k)}">${esc(k)}</button></td>
+    return `<tr${k === curMonth ? ' class="sp-cur"' : ""}><td><button class="addmini" data-goto="${esc(k)}">${esc(k)}</button></td>
       <td class="n num">${isBlank(mm.sal) ? "–" : fm(num(mm.sal))}</td>
       <td class="n num">${filled.length ? fm(AA) : "–"}</td>
       <td class="n num ${filled.length ? (AA > PP ? "sp-bad" : "sp-good") : ""}">${filled.length ? (AA - PP > 0 ? "+" : "") + fm(AA - PP) : "–"}</td>
@@ -297,9 +389,10 @@ function updateSpend() {
 // ---------------------------------------------------------------------
 $("spendView").addEventListener("input", (ev) => {
   const t = ev.target, d = t.dataset;
-  if (t.id === "sp-salary") S.salary = num(t.value);
+  // 월급·항목 금액은 "이 달 계획"에 저장해요 (planForEdit가 필요하면 이 달 전용 계획을 만들어요)
+  if (t.id === "sp-salary") planForEdit().salary = num(t.value);
   else if (t.id === "sp-base") S.base = num(t.value);
-  else if (d.item) S.items.find((i) => i.id === d.item)[S.plan] = num(t.value);
+  else if (d.item) planForEdit().items[d.item].v = num(t.value);
   else if (d.ratio) S.ratios[d.ratio] = num(t.value);
   else if (d.act) monthForEdit().actual[d.act] = t.value;
   else if (t.id === "sp-actsal") monthForEdit().sal = t.value;
@@ -315,8 +408,6 @@ $("spendView").addEventListener("change", (ev) => {
     monthForEdit().chk[t.dataset.chk] = t.checked;
     t.parentElement.classList.toggle("on", t.checked);
     saveSpend(); updateSpend();
-  } else if (t.id === "sp-month" && t.value) {
-    curMonth = t.value; saveSpend(); renderSpend();
   } else if (t.dataset.sub === "from") {
     S.sub.from = t.value; saveSpend(); updateSpend();
   }
@@ -324,9 +415,24 @@ $("spendView").addEventListener("change", (ev) => {
 $("spendView").addEventListener("click", (ev) => {
   const b = ev.target.closest("button");
   if (!b) return;
-  if (b.dataset.plan && b.dataset.plan !== S.plan) { S.plan = b.dataset.plan; saveSpend(); renderSpend(); }
-  if (b.dataset.goto) { curMonth = b.dataset.goto; renderSpend(); $("sp-month").scrollIntoView({ behavior: "smooth", block: "center" }); }
+  // 달 넘기기: ‹ 이전 달, › 다음 달, "이번 달로"
+  if (b.dataset.mstep) goMonth(addMonth(curMonth, Number(b.dataset.mstep)));
+  if (b.dataset.mnow) goMonth(thisMonth());
+  if (b.dataset.goto) goMonth(b.dataset.goto);
+  // 이 달에 따로 정한 계획 지우기 → 다시 이전 달 계획을 이어 써요 (실제 쓴 돈·체크·메모는 그대로)
+  if (b.id === "sp-unown" && S.months[curMonth] && S.months[curMonth].p) {
+    if (!confirm(`${monthName(curMonth)}에 따로 정한 계획(월급·항목 금액)을 지울까요?\n실제 쓴 돈과 체크, 메모는 그대로 남아요.`)) return;
+    delete S.months[curMonth].p; saveSpend(); renderSpend(); toast("이전 계획을 이어 쓰도록 바꿨어요.");
+  }
 });
+
+// 다른 달로 넘어가요. 화면 전체를 그 달 것으로 다시 만들고 맨 위로 올려요.
+function goMonth(k) {
+  curMonth = k;
+  saveSpend();          // 방금 떠난 달이 비어 있으면 정리해요
+  renderSpend();
+  $("spendView").scrollIntoView({ block: "start" });
+}
 
 // ---------------------------------------------------------------------
 // 탭 바꾸기 (식단 / 소비)
