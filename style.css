@@ -223,12 +223,18 @@ details.group summary span{margin-left:auto}
 .wk-up{color:var(--over);font-weight:700}
 .wk-same,.wk-none{color:var(--muted)}
 
-/* ---------- 오늘의 작은 목표 ---------- */
+/* ---------- 오늘의 목표 ---------- */
 .minigoals{background:var(--accent-soft);border-radius:var(--r);padding:12px 14px;display:flex;flex-direction:column;gap:8px}
 .minigoals h2{margin:0;font-family:var(--display);font-weight:400;font-size:18px;color:var(--ok)}
 .mgoal{display:flex;flex-direction:column;gap:2px}
 .mgoal b{font-size:16px}
 .mgoal span{font-size:13px;color:var(--muted)}
+/* 부족한 영양소 여러 개를 한 줄씩: 왼쪽 이름+양(고정 폭), 오른쪽 추천 음식. 줄 사이에 얇은 선 */
+.mgoal.row2{display:grid;grid-template-columns:92px minmax(0,1fr);column-gap:10px;align-items:baseline;padding-top:8px;border-top:1px solid var(--line)}
+.mgoal.row2:first-of-type{border-top:0;padding-top:0}
+.mgoal.row2 b{font-size:15px;line-height:1.3}
+.mgoal.row2 b em{display:block;font-style:normal;color:var(--ok)}
+.mgoal.row2 span{line-height:1.4}
 
 /* ---------- 탭 (식단 / 소비) ---------- */
 .tabs{display:flex;background:var(--sunken);border-radius:12px;padding:4px;gap:4px}
