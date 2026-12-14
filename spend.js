@@ -37,7 +37,7 @@
 // 1. 기본값과 저장
 // ---------------------------------------------------------------------
 const SPEND_KEY = "kkini-note.spend.v1";
-const TAB_KEY = "kkini-note.tab";   // 마지막으로 본 탭 (식단/소비)
+const TAB_KEY = "kkini-note.tab";   // 마지막으로 본 탭 (식단/운동/소비)
 
 // 항목 목록. v = 계획 금액 (만원).
 //   save: 1 → 저축으로 셈,  inv: 1 → 투자 항목 표시(저축으로도 셈),  car: 1 → 차 관련 항목 표시
@@ -445,19 +445,22 @@ function goMonth(k) {
 }
 
 // ---------------------------------------------------------------------
-// 탭 바꾸기 (식단 / 소비)
+// 탭 바꾸기 (식단 / 운동 / 소비)
 //   body에 "tab-spend" 표시를 붙이면 style.css가 날짜 넘기기와 "+ 먹은 것 기록" 버튼을 숨겨요.
+//   운동 탭은 "tab-exercise" 표시: 날짜 넘기기는 그대로 두고, 버튼만 "+ 운동 기록"으로 바뀌어요 (exercise.css).
 // ---------------------------------------------------------------------
+const TAB_VIEWS = { food: "foodView", exercise: "exView", spend: "spendView" };
 function showTab(tab) {
-  const spend = tab === "spend";
-  $("foodView").hidden = spend;
-  $("spendView").hidden = !spend;
-  document.body.classList.toggle("tab-spend", spend);
+  if (!TAB_VIEWS[tab]) tab = "food";
+  for (const [t, id] of Object.entries(TAB_VIEWS)) $(id).hidden = t !== tab;
+  document.body.classList.toggle("tab-spend", tab === "spend");
+  document.body.classList.toggle("tab-exercise", tab === "exercise");
   document.querySelectorAll("[data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
-  if (spend) renderSpend();
+  if (tab === "spend") renderSpend();
+  if (tab === "exercise") renderExercise();
   try { localStorage.setItem(TAB_KEY, tab); } catch {}
 }
 document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { showTab(b.dataset.tab); window.scrollTo(0, 0); }));
 let startTab = "food";
-try { if (localStorage.getItem(TAB_KEY) === "spend") startTab = "spend"; } catch {}
+try { startTab = localStorage.getItem(TAB_KEY) || "food"; } catch {}
 showTab(startTab);
