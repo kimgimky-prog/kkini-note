@@ -1,0 +1,22 @@
+/* =====================================================================
+   exercise.css : 운동 탭 모양 (exercise.js와 짝)
+   기존 style.css의 칸 모양(readout, panel, meal, item, food…)을 그대로 쓰고,
+   운동 탭에만 필요한 것만 여기 적어요.
+===================================================================== */
+/* "+ 운동 기록" 버튼은 운동 탭에서만, "+ 먹은 것 기록" 버튼은 운동 탭에서 숨겨요 */
+#exFab{display:none}
+body.tab-exercise #exFab{display:block}
+body.tab-exercise #fab{display:none!important}
+
+/* 자주 하는 운동: 두 줄로 나란히 */
+.exfavs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.exfav{display:flex;align-items:center;border:1px solid var(--line);border-radius:12px;background:var(--bg);min-width:0}
+.exfav-go{all:unset;cursor:pointer;flex:1;min-width:0;padding:9px 4px 9px 12px;display:flex;flex-direction:column;gap:2px}
+.exfav-go b{font-weight:600;font-size:14px;overflow-wrap:anywhere}
+.exfav-go span{font-size:12px;color:var(--muted);font-family:var(--mono)}
+.exfav-go:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:12px}
+
+/* 운동 고르기 목록의 분류 제목 */
+.excat{margin:10px 0 6px;font-size:13px;color:var(--muted);font-weight:600}
+.exfavchk{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600}
+.exfavchk input{width:20px;height:20px}

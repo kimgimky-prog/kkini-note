@@ -616,8 +616,8 @@ function updateSettingsPreview() {
     `식이섬유 <b>${t.fiber}</b>g 이상 · 당류 <b>${t.sugar}</b>g 이하 · 나트륨 <b>${fmtInt(t.sodium)}</b>mg 이하`;
 }
 function exportBackup() {
-  // 체중 기록·소비 계획은 따로 저장하지만, 백업 파일에는 weights·spend 칸으로 함께 넣어요 (기존 칸은 그대로)
-  const blob = new Blob([JSON.stringify({ ...data, weights, spend: spendBackup() }, null, 2)], { type: "application/json" });
+  // 체중 기록·소비 계획·운동 기록은 따로 저장하지만, 백업 파일에는 weights·spend·exercise 칸으로 함께 넣어요 (기존 칸은 그대로)
+  const blob = new Blob([JSON.stringify({ ...data, weights, spend: spendBackup(), exercise: exBackup() }, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = `밥-백업-${ymd(new Date())}.json`;
@@ -632,11 +632,12 @@ $("importInput").addEventListener("change", async (ev) => {
     const d = JSON.parse(await file.text());
     if (!d || typeof d.entries !== "object") throw new Error("bad");
     // weights 칸(체중)은 따로 떼어서 체중 저장 칸에 넣어요. 옛 백업엔 이 칸이 없으니 지금 체중 기록을 그대로 둬요.
-    // spend 칸(소비 계획)도 같은 방식이에요. 옛 백업엔 없으니 지금 소비 계획을 그대로 둬요.
-    const { weights: w, spend: sp, ...rest } = d;
+    // spend 칸(소비 계획)·exercise 칸(운동 기록)도 같은 방식이에요. 옛 백업엔 없으니 지금 것을 그대로 둬요.
+    const { weights: w, spend: sp, exercise: ex, ...rest } = d;
     localStorage.setItem(STORE_KEY, JSON.stringify(rest));
     if (w && typeof w === "object") { weights = cleanWeights(w); saveWeights(); }
     if (sp && typeof sp === "object") spendRestore(sp);
+    if (ex && typeof ex === "object") exRestore(ex);
     loadData(); render(); closeSheet(); toast("백업을 불러왔어요.");
   } catch {
     sh.error = "밥 앱 백업 파일이 아니에요."; renderSheet();
