@@ -754,7 +754,79 @@ function renderWeight() {
       html += `<p class="hint">이 7일 동안 ${diff === 0 ? "변화 없음" : `${diff > 0 ? "+" : ""}${diff}kg`} (기록 ${pts.length}일)</p>`;
     }
   }
+  html += weeklyHtml();   // 주마다 몇 kg 변했는지 (아래 weeklyHtml)
   $("weightBox").innerHTML = html;
+}
+
+// ---------------------------------------------------------------------
+// 주별 체중 변화: "이번 주 지난주보다 0.6kg 빠짐" 같은 줄을 주마다 보여줘요.
+//    - 한 주 = 월요일 ~ 일요일.
+//    - 하루하루 체중은 물·음식 때문에 0.5~1kg씩 오르내려서, 하루 값끼리 비교하면 헷갈려요.
+//      그래서 "그 주에 적은 체중들의 평균"끼리 비교해요. (하루만 적은 주는 그 값이 평균이에요)
+//    - 새로 저장하는 데이터는 없어요. 체중 칸(kkini-note.weight.v1)을 읽기만 해요.
+//    - 보고 있는 날짜(state.date)가 든 주부터 거꾸로, 기록이 있는 주를 최대 WEEK_ROWS개 보여줘요.
+// ---------------------------------------------------------------------
+const WEEK_ROWS = 8;   // 몇 주까지 보여줄지. 숫자를 바꾸면 줄 수가 바뀌어요.
+
+// 날짜 문자열 → 그 주 월요일 날짜 문자열  예) "2026-12-17"(목) → "2026-12-14"
+function weekStart(k) {
+  const d = parseYmd(k);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));   // getDay(): 일0 월1 … 토6 → 월요일까지 며칠 뒤로 갈지
+  return ymd(d);
+}
+
+function weeklyHtml() {
+  const end = weekStart(state.date);
+  // 1) 주별로 묶기: { "월요일 날짜": [그 주 체중들] }  (보고 있는 주보다 뒤의 주는 빼요)
+  const groups = {};
+  for (const [k, v] of Object.entries(weights)) {
+    const w = weekStart(k);
+    if (w <= end) (groups[w] ||= []).push(v);
+  }
+  // 2) 오래된 주 → 최근 주 순서로 평균 내기
+  const weeks = Object.keys(groups).sort().map((w) => ({
+    w, n: groups[w].length, avg: r1(groups[w].reduce((a, b) => a + b, 0) / groups[w].length),
+  }));
+  if (!weeks.length) return "";
+
+  // 3) 바로 앞에 기록이 있는 주와 비교해서 변화량 구하기
+  weeks.forEach((x, i) => {
+    if (i === 0) return;
+    const prev = weeks[i - 1];
+    x.diff = r1(x.avg - prev.avg);
+    // 주 사이가 비어 있으면(그 사이 기록 없음) 몇 주 전과 비교했는지 알려줘요
+    x.gap = Math.round((parseYmd(x.w) - parseYmd(prev.w)) / (7 * 864e5));
+  });
+
+  const md = (k) => { const d = parseYmd(k); return `${d.getMonth() + 1}/${d.getDate()}`; };
+  const sunday = (w) => { const d = parseYmd(w); d.setDate(d.getDate() + 6); return ymd(d); };
+  // 변화량 글자: 빠지면 "−0.6kg 빠짐", 늘면 "+0.4kg 늘어남"
+  const change = (x) => {
+    if (x.diff == null) return `<span class="wk-none">첫 기록 주</span>`;
+    if (x.diff === 0) return `<span class="wk-same">변화 없음</span>`;
+    return x.diff < 0
+      ? `<span class="wk-down">−${Math.abs(x.diff)}kg 빠짐</span>`
+      : `<span class="wk-up">+${x.diff}kg 늘어남</span>`;
+  };
+
+  const shown = weeks.slice(-WEEK_ROWS).reverse();   // 최근 주가 맨 위
+  let h = `<h3 class="wk-title">주별 변화 <small>주 평균끼리 비교</small></h3><ul class="wk-list">`;
+  for (const x of shown) {
+    h += `<li${x.w === end ? ' class="cur"' : ""}>
+        <span class="wk-range">${md(x.w)}~${md(sunday(x.w))}${x.w === end ? "<small>이번 주</small>" : ""}${x.gap > 1 ? `<small>${x.gap}주 전과 비교</small>` : ""}</span>
+        <span class="wk-avg">${x.avg}kg <small>${x.n}일</small></span>
+        <span class="wk-chg">${change(x)}</span>
+      </li>`;
+  }
+  h += `</ul>`;
+  // 맨 처음 기록한 주부터 지금 주까지 합친 변화
+  if (weeks.length > 1) {
+    const total = r1(weeks[weeks.length - 1].avg - weeks[0].avg);
+    h += `<p class="hint">${md(weeks[0].w)} 주부터 지금까지 ${total === 0 ? "변화 없음" : total < 0 ? `총 ${Math.abs(total)}kg 빠졌어요` : `총 ${total}kg 늘었어요`}</p>`;
+  } else {
+    h += `<p class="hint">다음 주에도 체중을 적으면 지난주보다 몇 kg 변했는지 여기에 나와요.</p>`;
+  }
+  return h;
 }
 $("weightBox").addEventListener("submit", (ev) => {
   ev.preventDefault();
