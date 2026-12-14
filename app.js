@@ -587,6 +587,11 @@ function settingsView() {
         ? `<div class="row"><button class="btn" data-act="export">백업 파일 저장</button><button class="btn" data-act="import">백업 불러오기</button></div>`
         : `<p class="hint">백업은 홈 화면에 설치한 앱에서 쓸 수 있어요.</p>`}
       ${sh.error ? `<p class="err">${esc(sh.error)}</p>` : ""}
+    </div>
+    <div class="panel">
+      <h4>사용 안내</h4>
+      <p class="hint">처음 켰을 때 나온 사용법(기록하는 법, 폰에만 저장, 홈 화면 설치)을 다시 볼 수 있어요.</p>
+      <button class="btn" data-act="onboard">사용 안내 다시 보기</button>
     </div>`;
 }
 function readSettingsForm() {
@@ -692,6 +697,7 @@ $("sheet").addEventListener("click", (ev) => {
   }
   else if (act === "export") exportBackup();
   else if (act === "import") $("importInput").click();
+  else if (act === "onboard") openOnboard();   // onboard.js에 있어요
 });
 
 // ---------------------------------------------------------------------
