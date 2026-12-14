@@ -22,6 +22,14 @@
 //     고르지 않았던 안에만 있던 항목(예: B안을 골랐다면 차 대출)은 0으로 시작해요.
 //   - 예전 A·B 금액은 지우지 않고 저장 칸에 그대로 남겨 둬요(화면에만 안 보여요).
 //
+// ▶ 지출 내역 (2026-12 추가)
+//   - 돈을 쓸 때마다 날짜·금액(원)·항목·메모를 한 줄씩 적는 칸이에요. 그 달 칸 months["2026-12"].log 에 저장돼요.
+//     log = [{ id, d: "2026-12-14", w: 금액(원), item: 항목id 또는 "etc"(기타), memo }]
+//   - 월말 점검표의 "실제" 칸을 비워 두면, 그 항목의 지출 내역 합계가 자동으로 실제 금액이 돼요(actualRaw).
+//     직접 적은 숫자가 있으면 그 숫자가 먼저예요. 그래서 예전에 적은 점검 기록은 그대로예요.
+//   - 같은 지출(항목·메모·금액)을 2번 넘게 적으면 "자주 쓰는 지출" 버튼으로 떠요. 누르면 칸이 채워져요.
+//   - 금액 단위: 계획은 만원, 지출 내역은 원이에요. 비교할 때 만원 × 10000 = 원으로 바꿔요.
+//
 // 크게 5부분이에요.
 //   1. 기본값과 저장
 //   2. 계산 (달별 계획 찾기, 남는 돈, 저축률, 인상분 배분, 청약 잔액)
@@ -80,7 +88,8 @@ function defaultSpend() {
     items: defaultItems(),
     sub: { start: 0, from: thisMonth(), goal: 0 },   // 청약통장: 시작 잔액, 그 잔액 기준 달, 목표 잔액
     memo: "",             // 내 메모 (목표, 가정, 규칙 등)
-    months: {},           // 달별 점검 { "2026-12": { sal, actual: {항목id: 금액}, chk: {}, memo, p } }
+    months: {},           // 달별 점검 { "2026-12": { sal, actual: {항목id: 금액}, chk: {}, memo, p, log } }
+                          //   log (있을 때만) = 그 달 지출 내역 [{ id, d, w(원), item, memo }]
                           //   p (있을 때만) = 그 달에 따로 정한 계획 { salary, gross, items: {항목id: {v}} }
                           //   gross = 세전 월급(참고용). 계산은 전부 세후(salary) 기준이에요. 없으면 빈칸.
   };
@@ -114,6 +123,7 @@ function cleanSpend(s) {
     const m = out.months[k];
     if (!m || typeof m !== "object") { delete out.months[k]; continue; }
     if (m.p) { const c = cleanPlan(m.p); if (c) m.p = c; else delete m.p; }
+    if (m.log !== undefined) { const l = cleanLog(m.log); if (l.length) m.log = l; else delete m.log; }
   }
   return out;
 }
@@ -124,6 +134,13 @@ function cleanPlan(p) {
   for (const it of defaultItems()) items[it.id] = { v: migrateV(it.id, p.items && p.items[it.id], p.plan) };
   return { salary: num(p.salary), gross: num(p.gross), items };
 }
+// 지출 내역 정리: 날짜·금액이 이상한 줄은 빼고, 나머지는 모양을 맞춰요
+function cleanLog(log) {
+  if (!Array.isArray(log)) return [];
+  return log.filter((e) => e && typeof e.d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.d) && num(e.w) > 0)
+    .map((e) => ({ id: String(e.id || newLogId()), d: e.d, w: num(e.w), item: String(e.item || "etc"), memo: String(e.memo || "").slice(0, 60) }));
+}
+const newLogId = () => "l" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 let S = defaultSpend();
 try { S = cleanSpend(JSON.parse(localStorage.getItem(SPEND_KEY))); } catch {}
 
@@ -131,7 +148,7 @@ function saveSpend() {
   // 아무것도 안 적힌 달은 지워서 기록 목록이 지저분해지지 않게 해요
   for (const k of Object.keys(S.months)) {
     const m = S.months[k];
-    const empty = !m.p && isBlank(m.sal) && !m.memo && !Object.values(m.actual || {}).some((v) => !isBlank(v)) && !Object.values(m.chk || {}).some(Boolean);
+    const empty = !m.p && !(m.log && m.log.length) && isBlank(m.sal) && !m.memo && !Object.values(m.actual || {}).some((v) => !isBlank(v)) && !Object.values(m.chk || {}).some(Boolean);
     if (empty && k !== curMonth) delete S.months[k];
   }
   try { localStorage.setItem(SPEND_KEY, JSON.stringify(S)); }
@@ -198,11 +215,29 @@ function spCalc() {
   return { pl, sal, its, sum, left, raise, save };
 }
 
-// 청약 잔액(추정) = 시작 잔액 + 시작 달부터 점검표에 적은 '청약통장' 실제 납입액
+// --- 지출 내역 계산 ---
+const MAN = 10000;                                                   // 1만원 = 10000원
+const won = (n) => Math.round(n).toLocaleString("ko-KR") + "원";     // 8500 → "8,500원"
+const ETC = { id: "etc", name: "기타", v: 0 };                       // 계획 항목에 없는 지출
+const itemName = (id) => (S.items.find((i) => i.id === id) || ETC).name;
+const logOf = (k) => (S.months[k] && Array.isArray(S.months[k].log)) ? S.months[k].log : [];
+// 그 달(k) 항목(id)의 지출 내역 합계 (원)
+const logSum = (k, id) => logOf(k).filter((e) => e.item === id).reduce((a, e) => a + num(e.w), 0);
+// 그 달 항목의 "실제" 금액 (만원). 점검표에 직접 적은 값이 먼저, 비어 있으면 지출 내역 합계, 둘 다 없으면 ""
+function actualRaw(k, id) {
+  const raw = ((S.months[k] || {}).actual || {})[id];
+  if (!isBlank(raw)) return raw;
+  const w = logSum(k, id);
+  return w ? w / MAN : "";
+}
+// 점검표·기록표에 보일 항목: 계획 항목 전부 + (그 달에 기타 지출이 있으면) 기타
+const checkItems = (k) => logSum(k, "etc") ? [...activeIn(), ETC] : activeIn();
+
+// 청약 잔액(추정) = 시작 잔액 + 시작 달부터 점검표에 적은(또는 지출 내역에 적은) '청약통장' 실제 납입액
 function subBalance() {
   return num(S.sub.start) + Object.keys(S.months)
     .filter((m) => m >= (S.sub.from || "0000-00"))
-    .reduce((a, m) => a + num((S.months[m].actual || {}).sub), 0);
+    .reduce((a, m) => a + num(actualRaw(m, "sub")), 0);
 }
 
 const CHECKS = [
@@ -234,6 +269,26 @@ function renderSpend() {
     <div class="sp-mlabel"><b>${monthName(curMonth)}</b>${tag ? `<small>${tag}</small>` : ""}</div>
     <button type="button" class="iconbtn" data-mstep="1" aria-label="다음 달">›</button>
     ${curMonth === now ? "" : '<button type="button" class="todaybtn" data-mnow="1">이번 달로</button>'}
+  </section>
+
+  <section class="sp-card" aria-labelledby="spLogTitle">
+    <h2 id="spLogTitle">${monthName(curMonth).split(" ")[1]} 지출 내역 <small>쓸 때마다 바로 적어요</small></h2>
+    <div class="sp-lsum">
+      <div><span>이 달 쓴 돈 (내역 합계)</span><b class="num" id="sp-lt"></b></div>
+      <div><span>쓰는 항목 계획에서 남은 돈</span><b class="num" id="sp-lleft"></b></div>
+    </div>
+    <div class="sp-quick" id="sp-quick"></div>
+    <div class="form sp-lform">
+      <label>날짜<input type="date" id="sp-ld" min="${curMonth}-01" max="${monthEnd(curMonth)}" value="${esc(logDate())}"></label>
+      <label>금액 (원)<input type="number" inputmode="numeric" min="0" step="10" id="sp-lw" placeholder="예: 8500" aria-label="쓴 금액 원"></label>
+      <label>항목<select id="sp-li">${[...S.items, ETC].map((i) => `<option value="${i.id}"${i.id === logItem ? " selected" : ""}>${esc(i.name)}</option>`).join("")}</select></label>
+      <label>메모<input type="text" id="sp-lm" maxlength="40" placeholder="예: 점심 김밥" autocomplete="off"></label>
+    </div>
+    <div class="row"><button type="button" class="btn primary" id="sp-ladd">+ 적기</button><button type="button" class="btn" id="sp-lcancel" hidden>고치기 취소</button></div>
+    <h3>항목별 계획 대비</h3>
+    <div class="sp-bars" id="sp-lbars"></div>
+    <h3>내역</h3>
+    <div class="sp-llist" id="sp-llist"></div>
   </section>
 
   <section class="sp-card sp-stats" aria-label="요약">
@@ -279,13 +334,14 @@ function renderSpend() {
 
   <section class="sp-card" aria-labelledby="spMonthTitle">
     <h2 id="spMonthTitle">${monthName(curMonth).split(" ")[1]} 점검 <small>월말에 실제 쓴 돈을 넣고 계획과 비교</small></h2>
+    <p class="hint">"실제" 칸을 비워 두면 위 지출 내역 합계(흐린 숫자)로 계산해요. 월세·보험처럼 한 번에 나가는 돈은 직접 적어도 돼요.</p>
     <div class="form">
       <label class="full">실제 받은 월급${numIn('id="sp-actsal"', m.sal, "실제 받은 월급", "0.1")}</label>
     </div>
     <table class="sp-table">
       <thead><tr><th>항목</th><th class="n">계획</th><th class="n">실제</th><th class="n">차이</th></tr></thead>
-      <tbody>${its.map((i) => `<tr><td>${esc(i.name)}</td><td class="n num">${fm(amt(i, pl))}</td>
-        <td class="n">${numIn(`data-act="${i.id}"`, (m.actual || {})[i.id], i.name + " 실제", "0.1")}</td><td class="n num" id="sp-diff-${i.id}"></td></tr>`).join("")}</tbody>
+      <tbody>${checkItems(curMonth).map((i) => `<tr><td>${esc(i.name)}</td><td class="n num">${fm(amt(i, pl))}</td>
+        <td class="n">${i.id === "etc" ? `<span class="num">${fm(logSum(curMonth, "etc") / MAN)}</span>` : numIn(`data-act="${i.id}"`, (m.actual || {})[i.id], i.name + " 실제", "0.1").replace("<input", `<input placeholder="${logSum(curMonth, i.id) ? fm(logSum(curMonth, i.id) / MAN) : ""}"`)}</td><td class="n num" id="sp-diff-${i.id}"></td></tr>`).join("")}</tbody>
       <tfoot><tr><td>합계</td><td class="n num" id="sp-mplan"></td><td class="n num" id="sp-mact"></td><td class="n num" id="sp-mdiff"></td></tr></tfoot>
     </table>
     <div class="sp-checks">${CHECKS.map(([k, n]) =>
@@ -312,6 +368,7 @@ function renderSpend() {
     <p class="hint">여기 적은 숫자와 메모는 모두 이 폰 안에만 저장돼요. ⚙ → 백업 파일에는 식단 기록과 함께 이 금액도 들어가니, 백업 파일은 다른 사람에게 보내거나 인터넷에 올리지 마세요.</p>
   </section>`;
   updateSpend();
+  renderLog();
 }
 
 // ---------------------------------------------------------------------
@@ -361,10 +418,9 @@ function updateSpend() {
   setText("sp-subleft", !goal ? "–" : bal >= goal ? "달성" : perMonth > 0 ? Math.ceil((goal - bal) / perMonth) + "개월" : "–");
 
   // (3) 매달 점검: 실제를 적은 항목만 계획과 비교해요
-  const m = monthOf(curMonth);
   let P = 0, A = 0, PF = 0, has = false;
-  for (const i of c.its) {
-    const p = amt(i, pl), raw = (m.actual || {})[i.id];
+  for (const i of checkItems(curMonth)) {
+    const p = amt(i, pl), raw = actualRaw(curMonth, i.id);
     P += p;
     if (isBlank(raw)) { setText("sp-diff-" + i.id, "–", "n num"); continue; }
     const a = num(raw), d = a - p;
@@ -381,16 +437,122 @@ function updateSpend() {
   //     그 달의 계획과 비교해요 (달마다 계획이 다를 수 있어서)
   const ks = Object.keys(S.months).sort().reverse();
   $("sp-hist").innerHTML = ks.length ? ks.map((k) => {
-    const mm = S.months[k], act = mm.actual || {}, kp = planFor(k);
-    const filled = activeIn(kp).filter((i) => !isBlank(act[i.id]));
-    const AA = filled.reduce((x, i) => x + num(act[i.id]), 0), PP = filled.reduce((x, i) => x + amt(i, kp), 0);
+    const mm = S.months[k], kp = planFor(k);
+    const filled = checkItems(k).filter((i) => !isBlank(actualRaw(k, i.id)));
+    const AA = filled.reduce((x, i) => x + num(actualRaw(k, i.id)), 0), PP = filled.reduce((x, i) => x + amt(i, kp), 0);
     const done = CHECKS.filter(([ck]) => (mm.chk || {})[ck]).length;
     return `<tr${k === curMonth ? ' class="sp-cur"' : ""}><td><button class="addmini" data-goto="${esc(k)}">${esc(k)}</button></td>
       <td class="n num">${isBlank(mm.sal) ? "–" : fm(num(mm.sal))}</td>
       <td class="n num">${filled.length ? fm(AA) : "–"}</td>
       <td class="n num ${filled.length ? (AA > PP ? "sp-bad" : "sp-good") : ""}">${filled.length ? (AA - PP > 0 ? "+" : "") + fm(AA - PP) : "–"}</td>
-      <td class="n num">${isBlank(act.sub) ? "–" : fm(num(act.sub))}</td><td class="n num">${done}/${CHECKS.length}</td></tr>`;
+      <td class="n num">${isBlank(actualRaw(k, "sub")) ? "–" : fm(num(actualRaw(k, "sub")))}</td><td class="n num">${done}/${CHECKS.length}</td></tr>`;
   }).join("") : `<tr><td colspan="6" class="hint">아직 점검 기록이 없어요. 이번 달부터 위 점검표를 채워 보세요.</td></tr>`;
+}
+
+// ---------------------------------------------------------------------
+// 4-2. 지출 내역 (적기 · 자주 쓰는 지출 · 항목별 막대 · 날짜별 목록)
+// ---------------------------------------------------------------------
+let logItem = "food";      // 마지막으로 고른 항목 (다음에 적을 때 그대로 골라져 있게)
+let logDay = "";           // 마지막으로 고른 날짜
+let logEdit = null;        // 고치는 중인 내역 { k: 달, id } (없으면 새로 적기)
+const WD = ["일", "월", "화", "수", "목", "금", "토"];
+
+// 그 달의 마지막 날 글자: "2026-02" → "2026-02-28"
+function monthEnd(k) { const [y, m] = k.split("-").map(Number); return `${k}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`; }
+// 날짜 칸 처음 값: 이번 달이면 오늘, 아니면 마지막으로 고른 날짜(그 달이면) 또는 그 달 1일
+function logDate() {
+  if (logDay.slice(0, 7) === curMonth) return logDay;
+  return curMonth === thisMonth() ? ymd(new Date()) : curMonth + "-01";
+}
+
+// 자주 쓰는 지출: 모든 달 내역에서 (항목·메모·금액)이 같은 것이 2번 넘게 나온 것, 많이 쓴 순 최대 6개
+function quickList() {
+  const map = new Map();
+  for (const k of Object.keys(S.months)) for (const e of logOf(k)) {
+    const key = e.item + "|" + e.memo + "|" + e.w;
+    const q = map.get(key) || { item: e.item, memo: e.memo, w: e.w, n: 0, last: "" };
+    q.n++; if (e.d > q.last) q.last = e.d;
+    map.set(key, q);
+  }
+  return [...map.values()].filter((q) => q.n >= 2)
+    .sort((a, b) => b.n - a.n || (b.last > a.last ? 1 : -1)).slice(0, 6);
+}
+
+function renderLog() {
+  if (!$("sp-llist")) return;
+  const k = curMonth, log = logOf(k), pl = planFor(k);
+  // (1) 합계: 이 달 쓴 돈, 쓰는 항목(저축 아닌 항목) 계획에서 남은 돈
+  const total = log.reduce((a, e) => a + num(e.w), 0);
+  setText("sp-lt", won(total));
+  const spendIts = activeIn().filter((i) => !i.save);
+  const planW = spendIts.reduce((a, i) => a + amt(i, pl), 0) * MAN;
+  const usedW = spendIts.reduce((a, i) => a + num(actualRaw(k, i.id)), 0) * MAN + logSum(k, "etc");
+  setText("sp-lleft", planW ? (planW - usedW < 0 ? "초과 " + won(usedW - planW) : won(planW - usedW)) : "–", "num " + (planW && usedW > planW ? "sp-bad" : ""));
+
+  // (2) 자주 쓰는 지출 버튼
+  const qs = quickList();
+  $("sp-quick").innerHTML = qs.length
+    ? `<span class="hint">자주 쓰는 지출 (누르면 칸이 채워져요)</span><div>${qs.map((q, n) =>
+        `<button type="button" class="addmini" data-q="${n}">${esc(q.memo || itemName(q.item))} ${Math.round(q.w).toLocaleString("ko-KR")}</button>`).join("")}</div>`
+    : `<span class="hint">같은 지출(항목·메모·금액)을 2번 넘게 적으면 여기에 버튼으로 떠요.</span>`;
+  $("sp-quick").qs = qs;   // 버튼 누를 때 꺼내 쓰려고 붙여 둬요
+
+  // (3) 항목별 계획 대비 막대: 계획이 있거나 쓴 돈이 있는 항목만
+  const rows = checkItems(k).map((i) => ({ i, p: amt(i, pl) * MAN, u: num(actualRaw(k, i.id)) * MAN }))
+    .filter((r) => r.p > 0 || r.u > 0);
+  $("sp-lbars").innerHTML = rows.length ? rows.map(({ i, p, u }) => {
+    const over = !i.save && p > 0 && u > p;
+    const right = i.save ? `넣음 ${won(u)}${p ? " / " + won(p) : ""}`
+      : p ? (over ? `<b class="sp-bad">초과 ${won(u - p)}</b>` : `남음 <b>${won(p - u)}</b>`) : `계획 없음`;
+    return `<div class="sp-bar${over ? " over" : ""}">
+      <div class="sp-bartop"><span>${esc(i.name)} <small class="num">${won(u)}${p ? " / " + won(p) : ""}</small></span><span class="num">${right}</span></div>
+      <div class="bar"><i style="width:${p ? Math.min(100, u / p * 100) : 100}%"></i></div></div>`;
+  }).join("") : `<p class="hint">아래 월급 계산판에 항목 계획을 넣으면, 항목마다 남은 돈이 여기에 보여요.</p>`;
+
+  // (4) 날짜별 목록 (최근 날짜가 위, 같은 날은 나중에 적은 게 위)
+  const days = {};
+  log.forEach((e, n) => { (days[e.d] = days[e.d] || []).push({ e, n }); });
+  const ds = Object.keys(days).sort().reverse();
+  $("sp-llist").innerHTML = ds.length ? ds.map((d) => {
+    const es = days[d].sort((a, b) => b.n - a.n).map((x) => x.e);
+    const [, mo, da] = d.split("-").map(Number);
+    return `<div class="sp-day"><div class="sp-dayhead"><b>${mo}월 ${da}일 (${WD[new Date(d + "T00:00").getDay()]})</b><span class="num">${won(es.reduce((a, e) => a + e.w, 0))}</span></div>
+      ${es.map((e) => `<div class="sp-lrow${logEdit && logEdit.id === e.id ? " editing" : ""}">
+        <span class="sp-lmemo">${esc(e.memo || itemName(e.item))}<span class="chip-s ok">${esc(itemName(e.item))}</span></span>
+        <span class="num">${won(e.w)}</span>
+        <button type="button" class="iconbtn" data-ledit="${esc(e.id)}" aria-label="고치기">✎</button>
+        <button type="button" class="iconbtn" data-ldel="${esc(e.id)}" aria-label="지우기">✕</button></div>`).join("")}</div>`;
+  }).join("") : `<p class="hint">아직 이 달 지출 내역이 없어요. 위 칸에 금액을 넣고 [+ 적기]를 눌러 보세요.</p>`;
+}
+
+// [+ 적기] (고치는 중이면 [고친 것 저장])
+function addLog() {
+  const d = $("sp-ld").value, w = num($("sp-lw").value), item = $("sp-li").value, memo = $("sp-lm").value.trim().slice(0, 40);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { toast("날짜를 골라 주세요."); return; }
+  if (!(w > 0)) { toast("금액(원)을 넣어 주세요."); $("sp-lw").focus(); return; }
+  logItem = item; logDay = d;
+  const k = d.slice(0, 7);                      // 날짜가 속한 달에 저장해요
+  let id = newLogId();
+  if (logEdit) {                                // 고치기: 예전 줄을 지우고 같은 id로 다시 넣어요(날짜를 다른 달로 바꿔도 돼요)
+    const old = S.months[logEdit.k];
+    if (old && old.log) old.log = old.log.filter((e) => e.id !== logEdit.id);
+    id = logEdit.id; logEdit = null;
+  }
+  if (!S.months[k]) S.months[k] = { sal: "", actual: {}, chk: {}, memo: "" };
+  (S.months[k].log = S.months[k].log || []).push({ id, d, w, item, memo });
+  saveSpend();
+  if (k !== curMonth) toast(`${monthName(k)} 내역에 적었어요.`);
+  renderSpend();                                // 점검표 흐린 숫자·막대까지 새로 그려요
+  $("sp-lw").focus();                           // 이어서 바로 다음 것을 적을 수 있게
+}
+function startEdit(id) {
+  const e = logOf(curMonth).find((x) => x.id === id);
+  if (!e) return;
+  logEdit = { k: curMonth, id };
+  $("sp-ld").value = e.d; $("sp-lw").value = e.w; $("sp-li").value = e.item; $("sp-lm").value = e.memo;
+  $("sp-ladd").textContent = "고친 것 저장"; $("sp-lcancel").hidden = false;
+  renderLog();
+  $("sp-lw").scrollIntoView({ block: "center" });
 }
 
 // ---------------------------------------------------------------------
@@ -429,6 +591,21 @@ $("spendView").addEventListener("click", (ev) => {
   if (b.dataset.mstep) goMonth(addMonth(curMonth, Number(b.dataset.mstep)));
   if (b.dataset.mnow) goMonth(thisMonth());
   if (b.dataset.goto) goMonth(b.dataset.goto);
+  // 지출 내역 버튼들
+  if (b.id === "sp-ladd") addLog();
+  if (b.id === "sp-lcancel") { logEdit = null; renderSpend(); }
+  if (b.dataset.ledit) startEdit(b.dataset.ledit);
+  if (b.dataset.ldel) {
+    const m = S.months[curMonth], e = logOf(curMonth).find((x) => x.id === b.dataset.ldel);
+    if (!e || !confirm(`이 지출을 지울까요?\n${e.d} · ${e.memo || itemName(e.item)} · ${won(e.w)}`)) return;
+    m.log = m.log.filter((x) => x.id !== e.id);
+    if (logEdit && logEdit.id === e.id) logEdit = null;
+    saveSpend(); renderSpend(); toast("지웠어요.");
+  }
+  if (b.dataset.q !== undefined) {              // 자주 쓰는 지출: 항목·금액·메모를 채워요 (날짜는 그대로)
+    const q = ($("sp-quick").qs || [])[Number(b.dataset.q)];
+    if (q) { $("sp-li").value = q.item; $("sp-lw").value = q.w; $("sp-lm").value = q.memo; $("sp-ladd").focus(); }
+  }
   // 이 달에 따로 정한 계획 지우기 → 다시 이전 달 계획을 이어 써요 (실제 쓴 돈·체크·메모는 그대로)
   if (b.id === "sp-unown" && S.months[curMonth] && S.months[curMonth].p) {
     if (!confirm(`${monthName(curMonth)}에 따로 정한 계획(월급·항목 금액)을 지울까요?\n실제 쓴 돈과 체크, 메모는 그대로 남아요.`)) return;
@@ -436,9 +613,15 @@ $("spendView").addEventListener("click", (ev) => {
   }
 });
 
+// 금액·메모 칸에서 키보드 [완료/Enter]를 누르면 바로 적어요
+$("spendView").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && (ev.target.id === "sp-lw" || ev.target.id === "sp-lm")) { ev.preventDefault(); addLog(); }
+});
+
 // 다른 달로 넘어가요. 화면 전체를 그 달 것으로 다시 만들고 맨 위로 올려요.
 function goMonth(k) {
   curMonth = k;
+  logEdit = null;       // 고치던 지출 내역이 있으면 그만둬요
   saveSpend();          // 방금 떠난 달이 비어 있으면 정리해요
   renderSpend();
   $("spendView").scrollIntoView({ block: "start" });
