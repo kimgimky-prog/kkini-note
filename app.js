@@ -187,7 +187,7 @@ const TIPS = {
 };
 
 function render() {
-  const goal = calcTargets(data.profile);
+  const goal = goalFor(state.date);   // 보고 있는 날짜의 몸무게로 목표 계산 (5-5 weightFor)
   const today = ymd(new Date());
   const d = parseYmd(state.date);
   const label = `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEKDAY[d.getDay()]})`;
@@ -234,7 +234,7 @@ function render() {
       <span class="val">${fmtBy(r.eaten, r.n.unit)}<small>/${fmtBy(r.goal, r.n.unit)}${r.n.unit}</small><span class="chip-s ${r.st.s}">${r.n.kind === "limit" ? (r.st.s === "over" ? "초과" : "상한") : r.st.tag}</span></span>
     </div>`).join("");
   const p = data.profile;
-  $("basis").innerHTML = `만 ${p.age}세 ${p.sex === "f" ? "여성" : "남성"} · ${p.height}cm · ${p.weight ? p.weight + "kg" : `몸무게 미입력(${guessWeight(p)}kg로 계산 중)`} · ${activityLabel(p.activity)} · ${goalLabel(deltaOf(p))} 기준. <button class="linkbtn" data-open-settings>기준 바꾸기</button>`;
+  $("basis").innerHTML = `만 ${p.age}세 ${p.sex === "f" ? "여성" : "남성"} · ${p.height}cm · ${weightLabel(weightFor(state.date))} · ${activityLabel(p.activity)} · ${goalLabel(deltaOf(p))} 기준. <button class="linkbtn" data-open-settings>기준 바꾸기</button>`;
 
   // (4) 끼니별 기록
   $("meals").innerHTML = MEALS.map((m) => {
@@ -385,7 +385,7 @@ function updateCalc() {
   const calc = $("calc");
   $("saveBtn").disabled = g <= 0;
   if (g <= 0) { calc.innerHTML = `<span class="line">먹은 양을 적으면 계산해 드려요.</span>`; return; }
-  const goal = calcTargets(data.profile);
+  const goal = goalFor(state.date);
   const others = entriesOf(state.date).filter((e) => e.id !== sh.editId);
   const before = totalsOf(others);
   const after = (k) => before[k] + amountOf(f.per100, g, k);
@@ -569,6 +569,7 @@ function settingsView() {
   return `<p class="hint">${data.profileSet ? "" : "처음 오셨네요. 내 정보를 넣으면 나에게 맞는 하루 목표를 계산해요. "}이 정보는 이 폰 안에만 저장되고 어디로도 보내지 않아요.</p>
     <form class="form" id="settingsForm">
       <label>몸무게 (kg)<input class="mono" id="s-weight" type="number" inputmode="decimal" min="30" max="200" step="0.1" value="${p.weight ?? ""}" placeholder="${guessWeight(p)} (미입력)"></label>
+      ${weightNote()}
       <label>키 (cm)<input class="mono" id="s-height" type="number" inputmode="decimal" min="120" max="220" step="0.1" value="${p.height}"></label>
       <label>만 나이<input class="mono" id="s-age" type="number" inputmode="numeric" min="10" max="100" value="${p.age}"></label>
       <label>성별<select id="s-sex"><option value="m" ${p.sex === "m" ? "selected" : ""}>남성</option><option value="f" ${p.sex === "f" ? "selected" : ""}>여성</option></select></label>
@@ -596,8 +597,12 @@ function settingsView() {
 }
 function readSettingsForm() {
   const w = Number($("s-weight").value);
+  const weight = w >= 30 && w <= 200 ? r1(w) : null;
   return {
-    weight: w >= 30 && w <= 200 ? r1(w) : null,
+    weight,
+    // 몸무게 숫자를 바꿨을 때만 "오늘 적음"으로 표시해요.
+    // (운동량만 바꾸고 저장했는데 옛 몸무게가 최근 체중 기록을 이기면 안 되니까요)
+    weightAt: weight !== data.profile.weight ? ymd(new Date()) : (data.profile.weightAt ?? null),
     height: Number($("s-height").value) || DEFAULT_PROFILE.height,
     age: Number($("s-age").value) || DEFAULT_PROFILE.age,
     sex: $("s-sex").value,
@@ -608,7 +613,7 @@ function readSettingsForm() {
 }
 function updateSettingsPreview() {
   const p = readSettingsForm();
-  const t = calcTargets(p);
+  const t = calcTargets({ ...p, weight: weightFor(ymd(new Date()), p).kg });
   $("settingsExplain").innerHTML =
     `기초대사량 <b>${fmtInt(t.bmr)}</b> × 운동량 <b>${p.activity}</b> = 하루 소비 <b>${fmtInt(t.tdee)}</b>kcal<br>` +
     `${goalLabel(p.calorieDelta)} → 목표 <b>${fmtInt(t.kcal)}</b>kcal${p.calorieDelta ? ` (일주일에 약 ${Math.abs(weeklyKg(p.calorieDelta))}kg ${p.calorieDelta < 0 ? "감량" : "증량"} 속도)` : ""}<br>` +
@@ -705,7 +710,8 @@ $("sheet").addEventListener("click", (ev) => {
 //    - 체중은 식단 기록(kkini-note.v2)과 "다른 칸"(kkini-note.weight.v1)에 저장해요.
 //      그래서 체중 기능을 고치거나 지워도 기존 식단 기록은 전혀 영향을 받지 않아요.
 //    - 저장 모양: { "2026-11-22": 70.5, "2026-11-23": 70.3, ... }  (날짜: kg)
-//    - ⚙ 설정의 '몸무게'(목표 계산용)는 자동으로 바꾸지 않아요. 직접 바꾸면 돼요.
+//    - 목표 계산(열량·단백질)에는 "가장 최근에 적은 몸무게"를 써요. (아래 weightFor)
+//      ⚙ 설정의 '몸무게' 숫자 자체는 자동으로 덮어쓰지 않아요. 직접 적은 값은 그대로 남아요.
 // ---------------------------------------------------------------------
 const WEIGHT_KEY = "kkini-note.weight.v1";
 // 30~250kg 사이의 숫자만 남겨요 (잘못된 값이 들어와도 그래프가 깨지지 않게)
@@ -722,6 +728,37 @@ try { weights = cleanWeights(JSON.parse(localStorage.getItem(WEIGHT_KEY))); } ca
 function saveWeights() {
   try { localStorage.setItem(WEIGHT_KEY, JSON.stringify(weights)); }
   catch { toast("체중을 폰에 저장하지 못했어요."); }
+}
+
+// 목표 계산에 쓸 몸무게 고르기 → { kg, from, date }
+//   후보 ① 체중 기록: date(보고 있는 날짜) 이전 기록 중 가장 최근 것
+//   후보 ② ⚙ 설정 몸무게: 적은 날(weightAt). 예전에 저장한 값은 날짜가 없어서 "가장 오래된 값"으로 봐요
+//   → 둘 중 더 최근에 적은 쪽을 써요. 둘 다 없으면 키로 계산한 표준 체중(guessWeight).
+//   예) 설정 70kg(11월) + 체중 기록 68.5kg(12/13) → 12/13부터는 68.5kg로 계산
+//   지난 날짜를 보면 그날까지의 기록만 봐서, 살이 빠진 뒤에도 옛날 목표는 그때 몸무게 기준 그대로예요.
+function weightFor(date, p = data.profile) {
+  let logDate = null;
+  for (const k of Object.keys(weights)) if (k <= date && (!logDate || k > logDate)) logDate = k;
+  const setAt = p.weightAt || "";   // "" 는 어떤 날짜보다도 앞(오래됨)으로 비교돼요
+  const settingOk = !!p.weight && setAt <= date;
+  if (logDate && !(settingOk && setAt >= logDate)) return { kg: weights[logDate], from: "log", date: logDate };
+  if (p.weight) return { kg: p.weight, from: "setting", date: setAt || null };
+  return { kg: guessWeight(p), from: "guess", date: null };
+}
+// 그날 목표 = 그날 쓸 몸무게를 넣어서 calcTargets(nutrition.js) 계산
+const goalFor = (date) => calcTargets({ ...data.profile, weight: weightFor(date).kg });
+// 기준 줄에 보여줄 몸무게 글자
+function weightLabel(w) {
+  if (w.from === "log") { const d = parseYmd(w.date); return `${w.kg}kg(${d.getMonth() + 1}/${d.getDate()} 체중 기록)`; }
+  if (w.from === "setting") return `${w.kg}kg`;
+  return `몸무게 미입력(${w.kg}kg로 계산 중)`;
+}
+// ⚙ 설정 화면 몸무게 칸 아래 안내: 체중 기록 값으로 계산 중이면 알려줘요
+function weightNote() {
+  const w = weightFor(ymd(new Date()));
+  if (w.from !== "log") return "";
+  const d = parseYmd(w.date);
+  return `<p class="hint full" style="grid-column:1/-1">지금 목표는 <b>체중 기록의 최근 값 ${w.kg}kg</b>(${d.getMonth() + 1}월 ${d.getDate()}일)으로 계산하고 있어요. 체중을 새로 적으면 목표도 따라 바뀌어요. 위 칸 숫자를 바꿔서 저장하면 그 값을 써요.</p>`;
 }
 
 // 보고 있는 날짜(state.date)를 끝으로 7일짜리 그래프를 그려요
@@ -837,10 +874,15 @@ function weeklyHtml() {
 $("weightBox").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const raw = $("w-in").value.trim();
-  if (raw === "") { delete weights[state.date]; saveWeights(); renderWeight(); toast("이날 체중을 지웠어요."); return; }
+  // 체중이 바뀌면 목표(열량·단백질)도 바뀌니까 화면 전체를 다시 그려요 (render 안에서 renderWeight도 불러요)
+  if (raw === "") { delete weights[state.date]; saveWeights(); render(); toast("이날 체중을 지웠어요."); return; }
   const n = Number(raw);
   if (!(n >= 30 && n <= 250)) { toast("30~250kg 사이로 적어 주세요."); return; }
-  weights[state.date] = r1(n); saveWeights(); renderWeight(); toast("체중을 저장했어요.");
+  weights[state.date] = r1(n); saveWeights();
+  // 설정 몸무게를 적은 날과 같거나 더 뒤의 체중을 적었으면, 이제 체중 기록이 "더 최근 값"이에요.
+  // 설정의 몸무게 숫자는 그대로 두고, '적은 날' 표시만 지워서 오래된 값으로 돌려요.
+  if (data.profile.weightAt && state.date >= data.profile.weightAt) { data.profile.weightAt = null; saveData(); }
+  render(); toast("체중을 저장했어요. 목표 계산에도 반영돼요.");
 });
 
 // ---------------------------------------------------------------------
