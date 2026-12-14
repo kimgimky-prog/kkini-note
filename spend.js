@@ -28,7 +28,18 @@
 //   - 월말 점검표의 "실제" 칸을 비워 두면, 그 항목의 지출 내역 합계가 자동으로 실제 금액이 돼요(actualRaw).
 //     직접 적은 숫자가 있으면 그 숫자가 먼저예요. 그래서 예전에 적은 점검 기록은 그대로예요.
 //   - 같은 지출(항목·메모·금액)을 2번 넘게 적으면 "자주 쓰는 지출" 버튼으로 떠요. 누르면 칸이 채워져요.
-//   - 금액 단위: 계획은 만원, 지출 내역은 원이에요. 비교할 때 만원 × 10000 = 원으로 바꿔요.
+//
+// ▶ 금액 단위는 전부 "원" (2026-12 변경)
+//   - 예전에는 계획(월급·항목·청약·점검표)은 만원, 지출 내역만 원이었어요. 이제 전부 원이에요.
+//   - 예전에 만원으로 저장된 값은 처음 열 때 한 번만 × 10000 해서 원으로 바꿔요(toWon).
+//     바꾼 뒤에는 저장 칸에 unit: "won" 표시가 붙어서, 다시 열어도 또 곱하지 않아요.
+//     옛 백업 파일(unit 표시 없음)을 불러와도 같은 방식으로 한 번만 바뀌어요.
+//
+// ▶ 소비 설정 (2026-12 추가)
+//   - 소비 탭에서 ⚙를 누르면 식단용 "내 기준" 대신 "소비 설정" 창이 열려요(spendSettingsView).
+//   - 여기서 월급(세후·세전), 한 달 목표 소비, 기준 월급, 청약통장 잔액·목표를 정해요.
+//   - 월급·세전·목표 소비는 달별 계획(p)에 저장돼요. 다음 달들도 따로 안 정하면 이어 써요.
+//   - 목표 소비(goal) = 한 달에 "쓰는 돈"(저축·투자 항목 빼고) 상한. 지출 내역 칸에서 얼마나 썼는지 막대로 보여요.
 //
 // 크게 5부분이에요.
 //   1. 기본값과 저장
@@ -47,7 +58,7 @@
 const SPEND_KEY = "kkini-note.spend.v1";
 const TAB_KEY = "kkini-note.tab";   // 마지막으로 본 탭 (식단/운동/소비)
 
-// 항목 목록. v = 계획 금액 (만원).
+// 항목 목록. v = 계획 금액 (원).
 //   save: 1 → 저축으로 셈,  inv: 1 → 투자 항목 표시(저축으로도 셈),  car: 1 → 차 관련 항목 표시
 //   새 항목을 더해도 예전 데이터는 그대로예요. 저장 칸에 없는 항목은 0으로 시작해요.
 function defaultItems() {
@@ -82,7 +93,9 @@ function migrateV(id, x, plan) {
 const thisMonth = () => ymd(new Date()).slice(0, 7);    // "2026-12"
 function defaultSpend() {
   return {
-    salary: 0,            // 이번 월급 (세후, 만원)
+    unit: "won",          // 금액 단위 표시. 이게 없으면 예전 만원 데이터라서 toWon이 한 번 바꿔요
+    salary: 0,            // 이번 월급 (세후, 원)
+    goal: 0,              // 한 달 목표 소비 (원, 0이면 안 씀)
     base: 0,              // 기준 월급: 이보다 늘어난 만큼을 "인상분"으로 봐요
     ratios: { bond: 0, gold: 0, stock: 0 },   // 인상분 배분 비율(%)
     items: defaultItems(),
@@ -90,7 +103,7 @@ function defaultSpend() {
     memo: "",             // 내 메모 (목표, 가정, 규칙 등)
     months: {},           // 달별 점검 { "2026-12": { sal, actual: {항목id: 금액}, chk: {}, memo, p, log } }
                           //   log (있을 때만) = 그 달 지출 내역 [{ id, d, w(원), item, memo }]
-                          //   p (있을 때만) = 그 달에 따로 정한 계획 { salary, gross, items: {항목id: {v}} }
+                          //   p (있을 때만) = 그 달에 따로 정한 계획 { salary, gross, goal, items: {항목id: {v}} }
                           //   gross = 세전 월급(참고용). 계산은 전부 세후(salary) 기준이에요. 없으면 빈칸.
   };
 }
@@ -98,12 +111,41 @@ function defaultSpend() {
 const num = (v) => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
 const fm = (n) => (Math.round(n * 10) / 10).toLocaleString("ko-KR");   // 소수점 한 자리 + 쉼표
 const isBlank = (v) => v === undefined || v === null || v === "";
+const MAN = 10000;                                                   // 1만원 = 10000원 (예전 데이터 바꿀 때만 써요)
+const wn = (n) => Math.round(n).toLocaleString("ko-KR");            // 1234567 → "1,234,567"
+const won = (n) => wn(n) + "원";                                     // 8500 → "8,500원"
+
+// 예전(만원 단위) 데이터를 원 단위로 한 번만 바꿔요. 원래 객체는 건드리지 않고 복사본을 돌려줘요.
+//   unit: "won" 표시가 이미 있으면 그대로 돌려줘요 → 두 번 곱해지는 일이 없어요.
+//   지출 내역(log)은 원래부터 원이라 그대로 둬요.
+function toWon(s) {
+  if (!s || typeof s !== "object" || s.unit === "won") return s;
+  const c = JSON.parse(JSON.stringify(s));
+  const n = (v) => Math.round(num(v) * MAN);                         // 숫자 칸: 1.5(만원) → 15000(원)
+  const str = (v) => isBlank(v) ? v : String(n(v));                 // 글자로 저장된 칸(점검표 실제·실제 월급): 빈칸은 빈칸 그대로
+  const fixAmt = (x) => { if (x && typeof x === "object") for (const f of ["v", "A", "B"]) if (x[f] !== undefined) x[f] = n(x[f]); };
+  for (const f of ["salary", "gross", "base", "goal"]) if (c[f] !== undefined) c[f] = n(c[f]);
+  if (Array.isArray(c.items)) c.items.forEach(fixAmt);
+  if (c.sub && typeof c.sub === "object") for (const f of ["start", "goal"]) if (c.sub[f] !== undefined) c.sub[f] = n(c.sub[f]);
+  if (c.months && typeof c.months === "object") for (const m of Object.values(c.months)) {
+    if (!m || typeof m !== "object") continue;
+    if (m.sal !== undefined) m.sal = str(m.sal);
+    if (m.actual && typeof m.actual === "object") for (const k of Object.keys(m.actual)) m.actual[k] = str(m.actual[k]);
+    if (m.p && typeof m.p === "object") {
+      for (const f of ["salary", "gross", "goal"]) if (m.p[f] !== undefined) m.p[f] = n(m.p[f]);
+      if (m.p.items && typeof m.p.items === "object") Object.values(m.p.items).forEach(fixAmt);
+    }
+  }
+  c.unit = "won";
+  return c;
+}
 
 // 저장된 값을 읽되, 모양이 이상해도 앱이 멈추지 않게 기본값과 합쳐요
 function cleanSpend(s) {
   const d = defaultSpend();
   if (!s || typeof s !== "object") return d;
-  const out = { ...d, ...s };
+  s = toWon(s);                                    // 예전 만원 데이터면 여기서 한 번 원으로 바뀌어요
+  const out = { ...d, ...s, unit: "won" };
   out.ratios = { ...d.ratios, ...(s.ratios || {}) };
   out.sub = { ...d.sub, ...(s.sub || {}) };
   out.months = s.months && typeof s.months === "object" ? s.months : {};
@@ -132,7 +174,7 @@ function cleanPlan(p) {
   if (!p || typeof p !== "object") return null;
   const items = {};
   for (const it of defaultItems()) items[it.id] = { v: migrateV(it.id, p.items && p.items[it.id], p.plan) };
-  return { salary: num(p.salary), gross: num(p.gross), items };
+  return { salary: num(p.salary), gross: num(p.gross), goal: num(p.goal), items };
 }
 // 지출 내역 정리: 날짜·금액이 이상한 줄은 빼고, 나머지는 모양을 맞춰요
 function cleanLog(log) {
@@ -189,7 +231,7 @@ function planKeyFor(k) {
 function basePlan() {
   const items = {};
   for (const i of S.items) items[i.id] = { v: i.v };
-  return { salary: S.salary, gross: num(S.gross), items };
+  return { salary: S.salary, gross: num(S.gross), goal: num(S.goal), items };
 }
 // 그 달에 쓸 계획 (읽기용)
 function planFor(k) { const pk = planKeyFor(k); return pk ? S.months[pk].p : basePlan(); }
@@ -216,19 +258,17 @@ function spCalc() {
 }
 
 // --- 지출 내역 계산 ---
-const MAN = 10000;                                                   // 1만원 = 10000원
-const won = (n) => Math.round(n).toLocaleString("ko-KR") + "원";     // 8500 → "8,500원"
 const ETC = { id: "etc", name: "기타", v: 0 };                       // 계획 항목에 없는 지출
 const itemName = (id) => (S.items.find((i) => i.id === id) || ETC).name;
 const logOf = (k) => (S.months[k] && Array.isArray(S.months[k].log)) ? S.months[k].log : [];
 // 그 달(k) 항목(id)의 지출 내역 합계 (원)
 const logSum = (k, id) => logOf(k).filter((e) => e.item === id).reduce((a, e) => a + num(e.w), 0);
-// 그 달 항목의 "실제" 금액 (만원). 점검표에 직접 적은 값이 먼저, 비어 있으면 지출 내역 합계, 둘 다 없으면 ""
+// 그 달 항목의 "실제" 금액 (원). 점검표에 직접 적은 값이 먼저, 비어 있으면 지출 내역 합계, 둘 다 없으면 ""
 function actualRaw(k, id) {
   const raw = ((S.months[k] || {}).actual || {})[id];
   if (!isBlank(raw)) return raw;
   const w = logSum(k, id);
-  return w ? w / MAN : "";
+  return w || "";
 }
 // 점검표·기록표에 보일 항목: 계획 항목 전부 + (그 달에 기타 지출이 있으면) 기타
 const checkItems = (k) => logSum(k, "etc") ? [...activeIn(), ETC] : activeIn();
@@ -240,6 +280,50 @@ function subBalance() {
     .reduce((a, m) => a + num(actualRaw(m, "sub")), 0);
 }
 
+// --- 금액 칸 수식 계산 ---
+// 금액 칸에 "3500+1200*2" 같은 수식을 적으면, 칸을 벗어날 때(완료·다른 칸 누르기) 계산한 숫자로 바꿔요.
+//   쓸 수 있는 것: 숫자, + - * /, 괄호, x·×(곱하기), ÷(나누기), 쉼표·"원"(무시), 만·천(예: 350만 → 3500000, 3만5천 → 35000)
+//   eval(글자를 코드로 실행)은 위험해서 쓰지 않고, 아래에서 글자를 한 칸씩 직접 읽어요.
+//   읽을 수 없는 수식이면 null → 칸은 원래 값으로 돌아가요.
+function calcExpr(str) {
+  const t = String(str ?? "").replace(/[,\s원]/g, "").replace(/[xX×]/g, "*").replace(/÷/g, "/");
+  if (!t) return null;
+  let i = 0;
+  // 숫자 하나 (+ 만·천 붙이기)
+  function number() {
+    const j = i;
+    while (i < t.length && /[\d.]/.test(t[i])) i++;
+    if (i === j) throw 0;
+    let v = parseFloat(t.slice(j, i));
+    if (!isFinite(v)) throw 0;
+    if (t[i] === "만") { v *= 10000; i++; if (/\d/.test(t[i] || "")) v += number(); }   // 3만5천 = 30000 + 5000
+    else if (t[i] === "천") { v *= 1000; i++; if (/\d/.test(t[i] || "")) v += number(); }
+    return v;
+  }
+  // 숫자, 괄호, 앞에 붙은 부호
+  function factor() {
+    if (t[i] === "-") { i++; return -factor(); }
+    if (t[i] === "+") { i++; return factor(); }
+    if (t[i] === "(") { i++; const v = expr(); if (t[i] !== ")") throw 0; i++; return v; }
+    return number();
+  }
+  // 곱하기·나누기를 먼저 (수학 규칙 그대로)
+  function term() {
+    let v = factor();
+    while (t[i] === "*" || t[i] === "/") { const op = t[i++]; const r = factor(); v = op === "*" ? v * r : v / r; }
+    return v;
+  }
+  // 그다음 더하기·빼기
+  function expr() {
+    let v = term();
+    while (t[i] === "+" || t[i] === "-") { const op = t[i++]; const r = term(); v = op === "+" ? v + r : v - r; }
+    return v;
+  }
+  try { const v = expr(); return i === t.length && isFinite(v) ? Math.round(v) : null; } catch { return null; }
+}
+// 그냥 숫자(또는 빈칸)인지: 수식을 적는 중에는 저장하지 않고 칸을 벗어날 때 계산해서 저장해요
+const isPlainNum = (v) => /^\s*-?\d+(\.\d+)?\s*$/.test(String(v ?? "")) || String(v ?? "").trim() === "";
+
 const CHECKS = [
   ["subpaid", "청약통장 납입"],
   ["hipaid", "고금리 상품 납입"],
@@ -249,6 +333,12 @@ const CHECKS = [
 ];
 // 띠 그래프 색 (밝은 화면·어두운 화면 둘 다 잘 보이는 색)
 const SP_COL = ["#2f5d8a", "#4a7bb0", "#7a9cc4", "#8a94a6", "#b07a2a", "#cf9e55", "#1e6b47", "#3d9a6c", "#b4473a", "#d6786a", "#6b7489", "#9aa3b6"];
+
+// 금액 입력 칸 하나 (원). 수식을 적을 수 있게 글자 칸이고, class "calc"가 붙어 있어요.
+//   (숫자 칸 type="number"는 + * 같은 글자를 받지 않아서 글자 칸으로 했어요)
+function wonIn(attr, val, label, ph = "") {
+  return `<input class="num calc" type="text" autocomplete="off" enterkeyhint="done" ${attr} value="${isBlank(val) || val === 0 ? "" : esc(val)}" placeholder="${esc(ph)}" aria-label="${esc(label)}">`;
+}
 
 // ---------------------------------------------------------------------
 // 3. 화면 만들기 (입력 칸이 있는 뼈대). 보는 달을 바꿀 때 다시 만들어요.
@@ -260,8 +350,11 @@ function renderSpend() {
   const its = activeIn(pl);
   const now = thisMonth();
   const tag = curMonth === now ? "이번 달" : curMonth === addMonth(now, -1) ? "지난달" : curMonth === addMonth(now, 1) ? "다음 달" : "";
-  const numIn = (attr, val, label, step = "1") =>
-    `<input class="num" type="number" inputmode="decimal" step="${step}" ${attr} value="${isBlank(val) ? "" : esc(val)}" aria-label="${esc(label)}">`;
+  // 금액 칸: 수식을 적을 수 있게 글자 칸(type="text")이에요. 칸을 벗어나면 calcExpr로 계산돼요.
+  const numIn = (attr, val, label) => wonIn(attr, val, label);
+  // 비율(%) 칸: 수식 없이 숫자 칸
+  const pctIn = (attr, val, label) =>
+    `<input class="num" type="number" inputmode="decimal" step="5" ${attr} value="${isBlank(val) ? "" : esc(val)}" aria-label="${esc(label)}">`;
 
   box.innerHTML = `
   <section class="sp-monthbar" aria-label="달 고르기">
@@ -277,10 +370,11 @@ function renderSpend() {
       <div><span>이 달 쓴 돈 (내역 합계)</span><b class="num" id="sp-lt"></b></div>
       <div><span>쓰는 항목 계획에서 남은 돈</span><b class="num" id="sp-lleft"></b></div>
     </div>
+    <div class="sp-goal" id="sp-goal"></div>
     <div class="sp-quick" id="sp-quick"></div>
     <div class="form sp-lform">
       <label>날짜<input type="date" id="sp-ld" min="${curMonth}-01" max="${monthEnd(curMonth)}" value="${esc(logDate())}"></label>
-      <label>금액 (원)<input type="number" inputmode="numeric" min="0" step="10" id="sp-lw" placeholder="예: 8500" aria-label="쓴 금액 원"></label>
+      <label>금액 (원)<input type="text" class="calc" autocomplete="off" enterkeyhint="done" id="sp-lw" placeholder="예: 8500 또는 4500*2" aria-label="쓴 금액 원"></label>
       <label>항목<select id="sp-li">${[...S.items, ETC].map((i) => `<option value="${i.id}"${i.id === logItem ? " selected" : ""}>${esc(i.name)}</option>`).join("")}</select></label>
       <label>메모<input type="text" id="sp-lm" maxlength="40" placeholder="예: 점심 김밥" autocomplete="off"></label>
     </div>
@@ -298,13 +392,15 @@ function renderSpend() {
   </section>
 
   <section class="sp-card" aria-labelledby="spCalcTitle">
-    <h2 id="spCalcTitle">${monthName(curMonth).split(" ")[1]} 월급 계산판 <small>단위 만원</small></h2>
+    <h2 id="spCalcTitle">${monthName(curMonth).split(" ")[1]} 월급 계산판 <small>단위 원</small></h2>
     <div class="sp-src" id="sp-src"><span id="sp-srctxt"></span><button type="button" class="addmini" id="sp-unown" hidden>따로 정한 것 지우기</button></div>
-    <div class="sp-salrow">
-      <label class="sp-salary">이 달 월급 (세후)${numIn('id="sp-salary"', pl.salary || "", "이 달 월급 세후")}</label>
-      <label class="sp-salary sp-gross"><span>세전 <small>(참고용)</small></span>${numIn('id="sp-gross"', pl.gross || "", "이 달 월급 세전")}</label>
-    </div>
+    <button type="button" class="sp-salshow" data-spset="1" aria-label="월급 바꾸기 (소비 설정 열기)">
+      <span><small>이 달 월급 (세후)</small><b class="num" id="sp-salv"></b></span>
+      <span class="sp-gross"><small>세전 (참고용)</small><b class="num" id="sp-grossv"></b></span>
+      <span class="sp-salgo">⚙ 바꾸기</span>
+    </button>
     <p class="hint" id="sp-tax" hidden></p>
+    <p class="hint">금액 칸에 <b>3500+1200*2</b> 처럼 수식을 적으면, 칸을 벗어날 때 계산해서 넣어 줘요. <b>350만</b>, <b>3만5천</b>도 돼요.</p>
     <table class="sp-table">
       <thead><tr><th>항목</th><th class="n">계획</th><th class="n">비율</th></tr></thead>
       <tbody>${its.map((i) => `<tr><td>${esc(i.name)}${i.inv ? '<span class="chip-s ok">투자</span>' : i.save ? '<span class="chip-s ok">저축</span>' : ""}${i.car ? '<span class="chip-s low">차</span>' : ""}</td>
@@ -324,11 +420,12 @@ function renderSpend() {
       <div><span>기준 월급 대비 인상분</span><b class="num" id="sp-raise"></b></div>
       <div><span>쓰는 돈</span><b class="num" id="sp-spend"></b></div>
     </div>
+    <p class="hint" id="sp-goalplan" hidden></p>
 
     <h3>인상분 배분 <small>합계 <span id="sp-ratiosum"></span>%</small></h3>
-    <label class="sp-inline">기준 월급 ${numIn('id="sp-base"', S.base || "", "기준 월급")} 만원보다 늘어난 남는 돈을 나눠요</label>
+    <p class="sp-inline">기준 월급 <b class="num">${won(num(S.base))}</b>보다 늘어난 남는 돈을 나눠요 <button type="button" class="addmini" data-spset="1">⚙ 기준 월급 바꾸기</button></p>
     <div class="sp-alloc">${[["bond", "채권"], ["gold", "금"], ["stock", "주식"]].map(([k, n]) =>
-      `<label>${n} 비율(%)${numIn(`data-ratio="${k}"`, num(S.ratios[k]) || "", n + " 비율", "5")}<span>매달 <b class="num" id="sp-al-${k}"></b>만원</span></label>`).join("")}</div>
+      `<label>${n} 비율(%)${pctIn(`data-ratio="${k}"`, num(S.ratios[k]) || "", n + " 비율")}<span>매달 <b class="num" id="sp-al-${k}"></b>원</span></label>`).join("")}</div>
     <p class="hint">여기서 나온 금액을 위 표의 채권·금·주식 칸에 넣으면, 매달 점검에서 실제로 산 금액과 비교할 수 있어요.</p>
   </section>
 
@@ -336,12 +433,12 @@ function renderSpend() {
     <h2 id="spMonthTitle">${monthName(curMonth).split(" ")[1]} 점검 <small>월말에 실제 쓴 돈을 넣고 계획과 비교</small></h2>
     <p class="hint">"실제" 칸을 비워 두면 위 지출 내역 합계(흐린 숫자)로 계산해요. 월세·보험처럼 한 번에 나가는 돈은 직접 적어도 돼요.</p>
     <div class="form">
-      <label class="full">실제 받은 월급${numIn('id="sp-actsal"', m.sal, "실제 받은 월급", "0.1")}</label>
+      <label class="full">실제 받은 월급 (원)${numIn('id="sp-actsal"', m.sal, "실제 받은 월급")}</label>
     </div>
     <table class="sp-table">
       <thead><tr><th>항목</th><th class="n">계획</th><th class="n">실제</th><th class="n">차이</th></tr></thead>
-      <tbody>${checkItems(curMonth).map((i) => `<tr><td>${esc(i.name)}</td><td class="n num">${fm(amt(i, pl))}</td>
-        <td class="n">${i.id === "etc" ? `<span class="num">${fm(logSum(curMonth, "etc") / MAN)}</span>` : numIn(`data-act="${i.id}"`, (m.actual || {})[i.id], i.name + " 실제", "0.1").replace("<input", `<input placeholder="${logSum(curMonth, i.id) ? fm(logSum(curMonth, i.id) / MAN) : ""}"`)}</td><td class="n num" id="sp-diff-${i.id}"></td></tr>`).join("")}</tbody>
+      <tbody>${checkItems(curMonth).map((i) => `<tr><td>${esc(i.name)}</td><td class="n num">${wn(amt(i, pl))}</td>
+        <td class="n">${i.id === "etc" ? `<span class="num">${wn(logSum(curMonth, "etc"))}</span>` : numIn(`data-act="${i.id}"`, (m.actual || {})[i.id], i.name + " 실제").replace("<input", `<input placeholder="${logSum(curMonth, i.id) ? wn(logSum(curMonth, i.id)) : ""}"`)}</td><td class="n num" id="sp-diff-${i.id}"></td></tr>`).join("")}</tbody>
       <tfoot><tr><td>합계</td><td class="n num" id="sp-mplan"></td><td class="n num" id="sp-mact"></td><td class="n num" id="sp-mdiff"></td></tr></tfoot>
     </table>
     <div class="sp-checks">${CHECKS.map(([k, n]) =>
@@ -358,18 +455,84 @@ function renderSpend() {
   </section>
 
   <section class="sp-card" aria-labelledby="spSubTitle">
-    <h2 id="spSubTitle">청약통장과 내 메모</h2>
+    <h2 id="spSubTitle">내 메모</h2>
+    <p class="hint">청약통장 시작 잔액·목표는 <button type="button" class="addmini" data-spset="1">⚙ 소비 설정</button>에서 정해요.</p>
     <div class="form">
-      <label>시작 잔액 (만원)${numIn('data-sub="start"', S.sub.start || "", "청약 시작 잔액")}</label>
-      <label>그 잔액 기준 달<input type="month" data-sub="from" value="${esc(S.sub.from || "")}"></label>
-      <label class="full">목표 잔액 (만원, 0이면 안 씀)${numIn('data-sub="goal"', S.sub.goal || "", "청약 목표 잔액")}</label>
       <label class="full">내 메모 (목표, 가정, 내 규칙 등)<textarea id="sp-memo" rows="4" placeholder="예: 합격 후 첫 월급부터 적용">${esc(S.memo || "")}</textarea></label>
     </div>
-    <p class="hint">여기 적은 숫자와 메모는 모두 이 폰 안에만 저장돼요. ⚙ → 백업 파일에는 식단 기록과 함께 이 금액도 들어가니, 백업 파일은 다른 사람에게 보내거나 인터넷에 올리지 마세요.</p>
+    <p class="hint">여기 적은 숫자와 메모는 모두 이 폰 안에만 저장돼요. ⚙ 소비 설정 → 백업 파일에는 식단 기록과 함께 이 금액도 들어가니, 백업 파일은 다른 사람에게 보내거나 인터넷에 올리지 마세요.</p>
   </section>`;
   updateSpend();
   renderLog();
 }
+
+// ---------------------------------------------------------------------
+// 3-2. 소비 설정 창 (소비 탭의 ⚙). app.js의 renderSheet가 이 글자를 아래에서 올라오는 창에 넣어요.
+//      식단·운동의 "내 기준"과 저장 칸이 완전히 따로예요(이건 kkini-note.spend.v1 안에만 저장).
+//      고칠 때마다 바로 저장돼요. 저장 버튼은 없어요(소비 탭과 같은 방식).
+// ---------------------------------------------------------------------
+function spendSettingsView() {
+  const pl = planFor(curMonth);
+  return `<p class="hint">여기 적은 금액은 소비 탭에서만 쓰고, 이 폰 안에만 저장돼요. 식단·운동의 ⚙ 내 기준과는 따로예요.</p>
+    <form class="form" id="spendSetForm" onsubmit="return false">
+      <p class="hint full" style="grid-column:1/-1"><b>${monthName(curMonth)}</b> 기준이에요. 고치면 이 달부터 바뀌고, 다음 달들도 따로 안 정하면 이어 써요.</p>
+      <label>월급 (세후, 원)${wonIn('id="ss-salary"', pl.salary, "월급 세후 원", "예: 2500000")}</label>
+      <label>세전 (참고용, 원)${wonIn('id="ss-gross"', pl.gross, "월급 세전 원")}</label>
+      <label class="full">한 달 목표 소비 (원, 비우면 안 씀)${wonIn('id="ss-goal"', pl.goal, "한 달 목표 소비 원", "저축·투자 빼고 쓰는 돈 상한")}</label>
+      <p class="hint full" style="grid-column:1/-1">목표 소비 = 저축·투자 항목을 뺀 "쓰는 돈"의 한 달 상한이에요. 지출 내역 칸에 얼마나 썼는지 막대로 보여요.</p>
+      <label class="full">기준 월급 (원) — 이보다 늘어난 남는 돈을 채권·금·주식에 나눠요${wonIn('id="ss-base"', S.base, "기준 월급 원")}</label>
+      <label>청약 시작 잔액 (원)${wonIn('id="ss-substart"', S.sub.start, "청약 시작 잔액 원")}</label>
+      <label>그 잔액 기준 달<input type="month" id="ss-subfrom" value="${esc(S.sub.from || "")}"></label>
+      <label class="full">청약 목표 잔액 (원, 비우면 안 씀)${wonIn('id="ss-subgoal"', S.sub.goal, "청약 목표 잔액 원")}</label>
+      <p class="hint full" style="grid-column:1/-1">금액 칸에 <b>3500+1200*2</b>, <b>350만</b> 같은 수식을 적으면 칸을 벗어날 때 계산돼요.</p>
+    </form>
+    <button class="btn primary" data-act="close">다 됐어요</button>
+    <div class="panel">
+      <h4>백업</h4>
+      <p class="hint">백업 파일 하나에 식단·운동·소비가 함께 들어가요. <b>소비 금액과 메모도 들어가니</b> 다른 사람에게 보내거나 인터넷·공개 저장소에 올리지 마세요.</p>
+      ${isInstallable
+        ? `<div class="row"><button class="btn" data-act="export">백업 파일 저장</button><button class="btn" data-act="import">백업 불러오기</button></div>`
+        : `<p class="hint">백업은 홈 화면에 설치한 앱에서 쓸 수 있어요.</p>`}
+      ${sh.error ? `<p class="err">${esc(sh.error)}</p>` : ""}
+    </div>`;
+}
+// 소비 설정 창 입력 → 바로 저장하고 뒤의 소비 화면도 새로 그려요
+$("sheet").addEventListener("input", (ev) => {
+  const t = ev.target;
+  if (!t.closest("#spendSetForm")) return;
+  if (t.classList.contains("calc") && !isPlainNum(t.value)) return;   // 수식 적는 중
+  const v = num(t.value);
+  if (t.id === "ss-salary") planForEdit().salary = v;
+  else if (t.id === "ss-gross") planForEdit().gross = v;     // 세전은 보여주기만 하고 계산엔 안 써요
+  else if (t.id === "ss-goal") planForEdit().goal = v;
+  else if (t.id === "ss-base") S.base = v;
+  else if (t.id === "ss-substart") S.sub.start = v;
+  else if (t.id === "ss-subgoal") S.sub.goal = v;
+  else if (t.id === "ss-subfrom") S.sub.from = t.value;
+  else return;
+  saveSpend(); renderSpend();
+});
+
+// --- 금액 칸 수식 처리 (소비 화면 + 소비 설정 창 공통) ---
+// 칸에 들어갈 때 원래 값을 기억해 두고, 칸을 벗어날 때(change) 수식을 계산해서 숫자로 바꿔요.
+// 계산이 되면 input 이벤트를 다시 보내서 위의 저장 코드가 그대로 저장하게 해요.
+document.addEventListener("focusin", (ev) => {
+  const t = ev.target;
+  if (t.classList && t.classList.contains("calc")) t.dataset.prev = t.value;
+});
+document.addEventListener("change", (ev) => {
+  const t = ev.target;
+  if (!t.classList || !t.classList.contains("calc") || isPlainNum(t.value)) return;
+  const v = calcExpr(t.value);
+  if (v === null) {
+    toast("수식을 읽지 못했어요. 원래 값으로 돌렸어요.");
+    t.value = t.dataset.prev || "";
+    return;
+  }
+  t.value = String(v);
+  t.dataset.prev = t.value;
+  t.dispatchEvent(new Event("input", { bubbles: true }));
+}, true);
 
 // ---------------------------------------------------------------------
 // 4. 숫자만 다시 채우기 (입력 칸은 그대로 두고, 계산 결과 글자만 바꿔요)
@@ -387,13 +550,15 @@ function updateSpend() {
   $("sp-unown").hidden = pk !== curMonth;
   // (1) 계산판
   // 세전과 세후가 둘 다 있으면 빠지는 돈(세금·4대보험 등)을 알려줘요
+  setText("sp-salv", c.sal ? won(c.sal) : "⚙에서 넣기");
+  setText("sp-grossv", num(pl.gross) ? won(num(pl.gross)) : "–");
   const gross = num(pl.gross), tax = $("sp-tax");
   tax.hidden = !(gross > 0 && c.sal > 0 && gross >= c.sal);
-  if (!tax.hidden) tax.textContent = `세금·공제로 빠지는 돈 ${fm(gross - c.sal)}만원 (세전의 ${fm((gross - c.sal) / gross * 100)}%) · 아래 계산은 세후 기준이에요.`;
+  if (!tax.hidden) tax.textContent = `세금·공제로 빠지는 돈 ${won(gross - c.sal)} (세전의 ${fm((gross - c.sal) / gross * 100)}%) · 아래 계산은 세후 기준이에요.`;
   for (const i of c.its) setText("sp-pct-" + i.id, c.sal ? fm(amt(i, pl) / c.sal * 100) + "%" : "–");
-  setText("sp-sum", fm(c.sum));
+  setText("sp-sum", wn(c.sum));
   setText("sp-sumpct", c.sal ? fm(c.sum / c.sal * 100) + "%" : "–");
-  setText("sp-left", fm(c.left) + "만원");
+  setText("sp-left", won(c.left));
   $("sp-result").classList.toggle("neg", c.left < 0);
   $("sp-warn").hidden = !(c.left < 0);
   // 띠 그래프: 항목마다 월급에서 차지하는 만큼 칸을 나눠요
@@ -401,20 +566,25 @@ function updateSpend() {
   const segs = c.its.map((i, k) => ({ n: i.name, v: amt(i, pl), c: SP_COL[k % SP_COL.length] }));
   if (c.left > 0) segs.push({ n: "남는 돈", v: c.left, c: "var(--accent)" });
   const shown = segs.filter((s) => s.v > 0);
-  $("sp-strip").innerHTML = shown.map((s) => `<div style="flex:0 0 ${s.v / tot * 100}%;background:${s.c}">${s.v / tot > 0.08 ? fm(s.v) : ""}</div>`).join("");
+  $("sp-strip").innerHTML = shown.map((s) => `<div style="flex:0 0 ${s.v / tot * 100}%;background:${s.c}">${s.v / tot > 0.1 ? Math.round(s.v / tot * 100) + "%" : ""}</div>`).join("");
   $("sp-key").innerHTML = shown.map((s) => `<span><i style="background:${s.c}"></i>${esc(s.n)}</span>`).join("");
-  setText("sp-save", fm(c.save) + "만");
-  setText("sp-raise", fm(c.sal - num(S.base)) + "만");
-  setText("sp-spend", fm(c.sal - c.save) + "만");
+  setText("sp-save", won(c.save));
+  setText("sp-raise", won(c.sal - num(S.base)));
+  setText("sp-spend", won(c.sal - c.save));
+  // 목표 소비와 계획 비교: 쓰는 항목(저축·투자 아닌 것) 계획 합계가 목표 소비를 넘으면 알려줘요
+  const sGoal = num(pl.goal), planSpend = c.its.filter((i) => !i.save).reduce((a, i) => a + amt(i, pl), 0);
+  const gw = $("sp-goalplan");
+  gw.hidden = !sGoal;
+  if (sGoal) { gw.className = "hint" + (planSpend > sGoal ? " sp-bad" : ""); gw.textContent = `쓰는 항목 계획 합계 ${won(planSpend)} · 목표 소비 ${won(sGoal)}` + (planSpend > sGoal ? ` → 목표보다 ${won(planSpend - sGoal)} 많아요` : " → 목표 안이에요"); }
   const R = S.ratios, rs = num(R.bond) + num(R.gold) + num(R.stock);
   setText("sp-ratiosum", fm(rs), rs === 100 || rs === 0 ? "" : "sp-bad");
-  for (const k of ["bond", "gold", "stock"]) setText("sp-al-" + k, rs ? fm(c.raise * num(R[k]) / rs) : "0");
+  for (const k of ["bond", "gold", "stock"]) setText("sp-al-" + k, rs ? wn(c.raise * num(R[k]) / rs) : "0");
 
   // (2) 맨 위 요약
   setText("sp-rate", c.sal ? fm(c.save / c.sal * 100) + "%" : "–");
   const bal = subBalance(), goal = num(S.sub.goal);
   const perMonth = num(amt(S.items.find((i) => i.id === "sub"), pl));
-  setText("sp-subbal", fm(bal) + "만");
+  setText("sp-subbal", won(bal));
   setText("sp-subleft", !goal ? "–" : bal >= goal ? "달성" : perMonth > 0 ? Math.ceil((goal - bal) / perMonth) + "개월" : "–");
 
   // (3) 매달 점검: 실제를 적은 항목만 계획과 비교해요
@@ -426,12 +596,12 @@ function updateSpend() {
     const a = num(raw), d = a - p;
     A += a; PF += p; has = true;
     const bad = i.save ? d < 0 : d > 0;   // 저축 항목은 덜 넣으면, 쓰는 항목은 더 쓰면 빨간색
-    setText("sp-diff-" + i.id, (d > 0 ? "+" : "") + fm(d), "n num " + (bad ? "sp-bad" : "sp-good"));
+    setText("sp-diff-" + i.id, (d > 0 ? "+" : "") + wn(d), "n num " + (bad ? "sp-bad" : "sp-good"));
   }
-  setText("sp-mplan", fm(P));
-  setText("sp-mact", has ? fm(A) : "–");
+  setText("sp-mplan", wn(P));
+  setText("sp-mact", has ? wn(A) : "–");
   const D = A - PF;
-  setText("sp-mdiff", has ? (D > 0 ? "+" : "") + fm(D) : "–", "n num " + (has ? (D > 0 ? "sp-bad" : "sp-good") : ""));
+  setText("sp-mdiff", has ? (D > 0 ? "+" : "") + wn(D) : "–", "n num " + (has ? (D > 0 ? "sp-bad" : "sp-good") : ""));
 
   // (4) 지난 점검 기록
   //     그 달의 계획과 비교해요 (달마다 계획이 다를 수 있어서)
@@ -442,10 +612,10 @@ function updateSpend() {
     const AA = filled.reduce((x, i) => x + num(actualRaw(k, i.id)), 0), PP = filled.reduce((x, i) => x + amt(i, kp), 0);
     const done = CHECKS.filter(([ck]) => (mm.chk || {})[ck]).length;
     return `<tr${k === curMonth ? ' class="sp-cur"' : ""}><td><button class="addmini" data-goto="${esc(k)}">${esc(k)}</button></td>
-      <td class="n num">${isBlank(mm.sal) ? "–" : fm(num(mm.sal))}</td>
-      <td class="n num">${filled.length ? fm(AA) : "–"}</td>
-      <td class="n num ${filled.length ? (AA > PP ? "sp-bad" : "sp-good") : ""}">${filled.length ? (AA - PP > 0 ? "+" : "") + fm(AA - PP) : "–"}</td>
-      <td class="n num">${isBlank(actualRaw(k, "sub")) ? "–" : fm(num(actualRaw(k, "sub")))}</td><td class="n num">${done}/${CHECKS.length}</td></tr>`;
+      <td class="n num">${isBlank(mm.sal) ? "–" : wn(num(mm.sal))}</td>
+      <td class="n num">${filled.length ? wn(AA) : "–"}</td>
+      <td class="n num ${filled.length ? (AA > PP ? "sp-bad" : "sp-good") : ""}">${filled.length ? (AA - PP > 0 ? "+" : "") + wn(AA - PP) : "–"}</td>
+      <td class="n num">${isBlank(actualRaw(k, "sub")) ? "–" : wn(num(actualRaw(k, "sub")))}</td><td class="n num">${done}/${CHECKS.length}</td></tr>`;
   }).join("") : `<tr><td colspan="6" class="hint">아직 점검 기록이 없어요. 이번 달부터 위 점검표를 채워 보세요.</td></tr>`;
 }
 
@@ -485,9 +655,15 @@ function renderLog() {
   const total = log.reduce((a, e) => a + num(e.w), 0);
   setText("sp-lt", won(total));
   const spendIts = activeIn().filter((i) => !i.save);
-  const planW = spendIts.reduce((a, i) => a + amt(i, pl), 0) * MAN;
-  const usedW = spendIts.reduce((a, i) => a + num(actualRaw(k, i.id)), 0) * MAN + logSum(k, "etc");
+  const planW = spendIts.reduce((a, i) => a + amt(i, pl), 0);
+  const usedW = spendIts.reduce((a, i) => a + num(actualRaw(k, i.id)), 0) + logSum(k, "etc");
   setText("sp-lleft", planW ? (planW - usedW < 0 ? "초과 " + won(usedW - planW) : won(planW - usedW)) : "–", "num " + (planW && usedW > planW ? "sp-bad" : ""));
+  // 목표 소비 막대: 이 달 쓴 돈(쓰는 항목 실제 + 기타)이 목표 소비의 몇 %인지
+  const goal = num(pl.goal);
+  $("sp-goal").innerHTML = goal
+    ? `<div class="sp-bar${usedW > goal ? " over" : ""}"><div class="sp-bartop"><span>목표 소비 <small class="num">${won(usedW)} / ${won(goal)}</small></span><span class="num">${usedW > goal ? `<b class="sp-bad">초과 ${won(usedW - goal)}</b>` : `남음 <b>${won(goal - usedW)}</b>`}</span></div>
+       <div class="bar"><i style="width:${Math.min(100, usedW / goal * 100)}%"></i></div></div>`
+    : `<p class="hint">⚙ 소비 설정에서 <b>한 달 목표 소비</b>를 정하면, 여기서 얼마나 썼는지 막대로 보여요. <button type="button" class="addmini" data-spset="1">⚙ 소비 설정</button></p>`;
 
   // (2) 자주 쓰는 지출 버튼
   const qs = quickList();
@@ -498,7 +674,7 @@ function renderLog() {
   $("sp-quick").qs = qs;   // 버튼 누를 때 꺼내 쓰려고 붙여 둬요
 
   // (3) 항목별 계획 대비 막대: 계획이 있거나 쓴 돈이 있는 항목만
-  const rows = checkItems(k).map((i) => ({ i, p: amt(i, pl) * MAN, u: num(actualRaw(k, i.id)) * MAN }))
+  const rows = checkItems(k).map((i) => ({ i, p: amt(i, pl), u: num(actualRaw(k, i.id)) }))
     .filter((r) => r.p > 0 || r.u > 0);
   $("sp-lbars").innerHTML = rows.length ? rows.map(({ i, p, u }) => {
     const over = !i.save && p > 0 && u > p;
@@ -527,7 +703,7 @@ function renderLog() {
 
 // [+ 적기] (고치는 중이면 [고친 것 저장])
 function addLog() {
-  const d = $("sp-ld").value, w = num($("sp-lw").value), item = $("sp-li").value, memo = $("sp-lm").value.trim().slice(0, 40);
+  const d = $("sp-ld").value, w = num(calcExpr($("sp-lw").value)), item = $("sp-li").value, memo = $("sp-lm").value.trim().slice(0, 40);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { toast("날짜를 골라 주세요."); return; }
   if (!(w > 0)) { toast("금액(원)을 넣어 주세요."); $("sp-lw").focus(); return; }
   logItem = item; logDay = d;
@@ -560,17 +736,15 @@ function startEdit(id) {
 // ---------------------------------------------------------------------
 $("spendView").addEventListener("input", (ev) => {
   const t = ev.target, d = t.dataset;
-  // 월급·항목 금액은 "이 달 계획"에 저장해요 (planForEdit가 필요하면 이 달 전용 계획을 만들어요)
-  if (t.id === "sp-salary") planForEdit().salary = num(t.value);
-  else if (t.id === "sp-gross") planForEdit().gross = num(t.value);   // 세전은 보여주기만 하고 계산엔 안 써요
-  else if (t.id === "sp-base") S.base = num(t.value);
-  else if (d.item) planForEdit().items[d.item].v = num(t.value);
+  // 수식을 적는 중(예: "3500+")이면 아직 저장하지 않아요. 칸을 벗어날 때 계산해서 저장돼요(아래 calc 부분).
+  if (t.classList.contains("calc") && !isPlainNum(t.value)) return;
+  // 항목 금액은 "이 달 계획"에 저장해요 (planForEdit가 필요하면 이 달 전용 계획을 만들어요)
+  if (d.item) planForEdit().items[d.item].v = num(t.value);
   else if (d.ratio) S.ratios[d.ratio] = num(t.value);
   else if (d.act) monthForEdit().actual[d.act] = t.value;
   else if (t.id === "sp-actsal") monthForEdit().sal = t.value;
   else if (t.id === "sp-mmemo") monthForEdit().memo = t.value;
   else if (t.id === "sp-memo") S.memo = t.value;
-  else if (d.sub === "start" || d.sub === "goal") S.sub[d.sub] = num(t.value);
   else return;
   saveSpend(); updateSpend();
 });
@@ -580,13 +754,12 @@ $("spendView").addEventListener("change", (ev) => {
     monthForEdit().chk[t.dataset.chk] = t.checked;
     t.parentElement.classList.toggle("on", t.checked);
     saveSpend(); updateSpend();
-  } else if (t.dataset.sub === "from") {
-    S.sub.from = t.value; saveSpend(); updateSpend();
   }
 });
 $("spendView").addEventListener("click", (ev) => {
   const b = ev.target.closest("button");
   if (!b) return;
+  if (b.dataset.spset) openSheet({ step: "spend-settings" });   // 월급·기준 월급·청약 → ⚙ 소비 설정 창
   // 달 넘기기: ‹ 이전 달, › 다음 달, "이번 달로"
   if (b.dataset.mstep) goMonth(addMonth(curMonth, Number(b.dataset.mstep)));
   if (b.dataset.mnow) goMonth(thisMonth());
@@ -638,6 +811,11 @@ function showTab(tab) {
   for (const [t, id] of Object.entries(TAB_VIEWS)) $(id).hidden = t !== tab;
   document.body.classList.toggle("tab-spend", tab === "spend");
   document.body.classList.toggle("tab-exercise", tab === "exercise");
+  // ⚙ 버튼: 소비 탭에서는 "⚙ 소비 설정"(글자까지 보여서 식단 설정과 헷갈리지 않게), 나머지 탭은 "⚙"(내 기준)
+  const sb = $("settingsBtn");
+  sb.textContent = tab === "spend" ? "⚙ 소비 설정" : "⚙";
+  sb.classList.toggle("wide", tab === "spend");
+  sb.setAttribute("aria-label", tab === "spend" ? "소비 설정" : "내 기준 설정");
   document.querySelectorAll("[data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
   if (tab === "spend") renderSpend();
   if (tab === "exercise") renderExercise();

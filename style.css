@@ -251,22 +251,27 @@ body.tab-spend .datenav > :not(#settingsBtn), body.tab-spend .fab{display:none!i
 .sp-card h2 small,.sp-card h3 small{font-family:var(--body);font-size:12.5px;color:var(--muted);font-weight:400;margin-left:6px}
 .sp-stats{flex-direction:row;justify-content:space-between;gap:8px}
 .sp-stats div{display:flex;flex-direction:column;align-items:center;flex:1;min-width:0}
-.sp-stats b{font-family:var(--mono);font-size:20px;white-space:nowrap}
+.sp-stats b{font-family:var(--mono);font-size:15px;overflow-wrap:anywhere;text-align:center}
 .sp-stats span{font-size:12px;color:var(--muted);white-space:nowrap}
-.sp-card input[type=number],.sp-card input[type=month]{height:40px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 8px;font-size:16px;width:100%;min-width:0}
-.sp-card input[type=number]{text-align:right}
-.sp-salary{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600}
-.sp-salary input{height:52px!important;font-size:26px!important;font-weight:600}
-.sp-salrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
-.sp-gross{color:var(--muted)}
-.sp-gross small{font-weight:400}
-.sp-gross input{color:var(--muted)}
+.sp-card input[type=number],.sp-card input[type=month],.sp-card input.calc{height:40px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 8px;font-size:16px;width:100%;min-width:0}
+.sp-card input[type=number],.sp-card input.calc,.form input.calc{text-align:right}
+/* 계산판 맨 위 월급 (보여주기만, 누르면 ⚙ 소비 설정이 열려요) */
+.sp-salshow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px;text-align:left;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:10px 12px;color:var(--ink);font:inherit;cursor:pointer}
+.sp-salshow > span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.sp-salshow small{font-size:12px;color:var(--muted);font-weight:600}
+.sp-salshow > span:first-child{grid-column:1 / -1}
+.sp-salshow b{font-size:24px;font-weight:600;overflow-wrap:anywhere}
+.sp-salshow .sp-gross b{font-size:15px;color:var(--muted)}
+.sp-salgo{font-size:12.5px;color:var(--accent);white-space:nowrap}
+/* 소비 탭의 ⚙ 버튼은 "⚙ 소비 설정" 글자까지 보여줘요 */
+#settingsBtn.wide{width:auto;padding:0 10px;font-size:14px;gap:4px}
+.sp-goal .hint{margin:0}
 #sp-tax{margin:-4px 0 0}
 .sp-table{width:100%;border-collapse:collapse;font-size:14px}
 .sp-table th{font-size:12px;color:var(--muted);font-weight:600;text-align:left;padding:4px;border-bottom:1px solid var(--line)}
 .sp-table td{padding:4px;border-bottom:1px solid var(--line);vertical-align:middle}
 .sp-table .n{text-align:right;white-space:nowrap}
-.sp-table td input[type=number]{width:76px;height:36px}
+.sp-table td input[type=number],.sp-table td input.calc{width:104px;height:36px}
 .sp-table tfoot td{font-weight:700;border-bottom:0;border-top:2px solid var(--ink)}
 .sp-table .chip-s{margin-left:4px}
 .sp-scroll{overflow-x:auto}
@@ -284,7 +289,7 @@ body.tab-spend .datenav > :not(#settingsBtn), body.tab-spend .fab{display:none!i
 .sp-minis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .sp-minis div{border:1px solid var(--line);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:2px}
 .sp-minis span{font-size:11.5px;color:var(--muted);line-height:1.3}
-.sp-minis b{font-size:17px}
+.sp-minis b{font-size:14px;overflow-wrap:anywhere}
 .sp-inline{font-size:13px;color:var(--muted);display:block;line-height:2.4}
 .sp-inline input{display:inline-block;width:80px!important;margin:0 2px}
 .sp-alloc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -309,7 +314,7 @@ body.tab-spend .datenav > :not(#settingsBtn), body.tab-spend .fab{display:none!i
 .sp-lsum{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
 .sp-lsum div{background:var(--accent-soft);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:2px}
 .sp-lsum span{font-size:11.5px;color:var(--muted)}
-.sp-lsum b{font-size:19px}
+.sp-lsum b{font-size:17px;overflow-wrap:anywhere}
 .sp-quick{display:flex;flex-direction:column;gap:6px}
 .sp-quick div{display:flex;flex-wrap:wrap;gap:6px}
 .sp-quick .addmini{min-height:36px}
