@@ -264,7 +264,9 @@ $("nextDay").onclick = () => moveDay(1);
 $("todayBtn").onclick = () => { state.date = ymd(new Date()); render(); };
 function moveDay(n) { const d = parseYmd(state.date); d.setDate(d.getDate() + n); state.date = ymd(d); render(); }
 $("fab").onclick = () => openSheet({ step: "search", meal: guessMeal() });
-$("settingsBtn").onclick = () => openSheet({ step: "settings" });
+// ⚙ 버튼: 소비 탭에서는 "소비 설정"(월급·목표 소비), 식단·운동 탭에서는 "내 기준"(몸·영양 목표)을 열어요.
+//   두 설정은 서로 다른 칸에 저장돼서 한쪽을 바꿔도 다른 쪽은 그대로예요.
+$("settingsBtn").onclick = () => openSheet({ step: document.body.classList.contains("tab-spend") ? "spend-settings" : "settings" });
 document.addEventListener("click", (ev) => {
   if (ev.target.closest("[data-open-settings]")) openSheet({ step: "settings" });
 });
@@ -296,6 +298,7 @@ $("meals").addEventListener("click", (ev) => {
 // ---------------------------------------------------------------------
 // 5. 아래에서 올라오는 창(시트)
 //    step: "search"(음식 고르기) → "amount"(양 입력) / "custom"(음식 등록) / "settings"(내 기준)
+//          "spend-settings"(소비 설정: 소비 탭 ⚙. 내용은 spend.js의 spendSettingsView가 만들어요)
 // ---------------------------------------------------------------------
 let sh = {};
 
@@ -334,6 +337,7 @@ function renderSheet() {
   else if (sh.step === "amount") s.innerHTML = sheetHead(sh.editId ? "기록 고치기" : `${mealLabel(sh.meal)}에 기록`) + (sh.editId ? mealChips() : "") + amountView();
   else if (sh.step === "custom") s.innerHTML = sheetHead(sh.editFood ? "등록한 음식 고치기" : "목록에 없는 음식 등록") + customView();
   else if (sh.step === "settings") s.innerHTML = sheetHead("내 기준") + settingsView();
+  else if (sh.step === "spend-settings") s.innerHTML = sheetHead("소비 설정") + spendSettingsView();
   if (sh.step === "amount") updateCalc();
   if (sh.step === "settings") updateSettingsPreview();
 }
