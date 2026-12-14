@@ -42,6 +42,8 @@ const amountOf = (per100, grams, key) => ((Number(per100?.[key]) || 0) * (Number
 // 기록에 보여줄 양: "2개 · 100g"처럼 단위로 딱 떨어지면 단위도 함께
 function amountLabel(e) {
   const u = e.unit;
+  // 무게를 모르고 "1인분 = 몇 kcal"로만 등록한 음식은 g을 보여주지 않아요 (g은 계산용 가짜 숫자라서)
+  if (u && u.noWeight) return `${r1(e.grams / u.g)}${u.name}`;
   if (u && u.name !== "g") {
     const count = e.grams / u.g;
     if (Math.abs(count * 2 - Math.round(count * 2)) < 0.01) return `${r1(count)}${u.name} · ${fmtNum(e.grams)}g`;
@@ -187,7 +189,7 @@ const TIPS = {
 };
 
 function render() {
-  const goal = calcTargets(data.profile);
+  const goal = goalFor(state.date);   // 보고 있는 날짜의 몸무게로 목표 계산 (5-5 weightFor)
   const today = ymd(new Date());
   const d = parseYmd(state.date);
   const label = `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEKDAY[d.getDay()]})`;
@@ -234,7 +236,7 @@ function render() {
       <span class="val">${fmtBy(r.eaten, r.n.unit)}<small>/${fmtBy(r.goal, r.n.unit)}${r.n.unit}</small><span class="chip-s ${r.st.s}">${r.n.kind === "limit" ? (r.st.s === "over" ? "초과" : "상한") : r.st.tag}</span></span>
     </div>`).join("");
   const p = data.profile;
-  $("basis").innerHTML = `만 ${p.age}세 ${p.sex === "f" ? "여성" : "남성"} · ${p.height}cm · ${p.weight ? p.weight + "kg" : `몸무게 미입력(${guessWeight(p)}kg로 계산 중)`} · ${activityLabel(p.activity)} · ${goalLabel(deltaOf(p))} 기준. <button class="linkbtn" data-open-settings>기준 바꾸기</button>`;
+  $("basis").innerHTML = `만 ${p.age}세 ${p.sex === "f" ? "여성" : "남성"} · ${p.height}cm · ${weightLabel(weightFor(state.date))} · ${activityLabel(p.activity)} · ${goalLabel(deltaOf(p))} 기준. <button class="linkbtn" data-open-settings>기준 바꾸기</button>`;
 
   // (4) 끼니별 기록
   $("meals").innerHTML = MEALS.map((m) => {
@@ -274,7 +276,8 @@ $("meals").addEventListener("click", (ev) => {
     const e = data.entries[edit.dataset.edit];
     if (!e) return;
     const food = { id: e.foodId, name: e.name, per100: e.per100, unit: e.unit || { name: "g", g: 100 } };
-    const useUnit = food.unit.name !== "g" && Number.isInteger((e.grams / food.unit.g) * 2);
+    // 무게 모르는 음식(1인분당 칼로리만 등록)은 g으로 보여줄 수 없어서 항상 단위로 열어요
+    const useUnit = food.unit.name !== "g" && (food.unit.noWeight || Number.isInteger((e.grams / food.unit.g) * 2));
     return openSheet({ step: "amount", meal: e.meal, food, editId: edit.dataset.edit, mode: useUnit ? "unit" : "g", qty: String(useUnit ? r1(e.grams / food.unit.g) : e.grams) });
   }
   const del = ev.target.closest("[data-del]");
@@ -314,7 +317,15 @@ function mealChips() {
   return `<div class="chips" role="group" aria-label="끼니">${MEALS.map((m) => `<button class="chip" data-meal="${m.key}" aria-pressed="${sh.meal === m.key}">${m.label}</button>`).join("")}</div>`;
 }
 function foodButton(f) {
+  // 내가 등록한 음식은 등록할 때 적은 기준(1인분·1개 등)으로 보여줘요. 그래야 적은 숫자 그대로 보여서 헷갈리지 않아요.
+  if (f.custom && f.unit && f.unit.name !== "g") {
+    return `<button class="food" data-food="${esc(f.id)}"><b>${esc(f.name)}</b><span>${fmtInt(amountOf(f.per100, f.unit.g, "kcal"))}kcal /1${esc(f.unit.name)}</span></button>`;
+  }
   return `<button class="food" data-food="${esc(f.id)}"><b>${esc(f.name)}</b><span>${fmtInt(f.per100.kcal)}kcal·단${fmtNum(f.per100.protein)}g /100g</span></button>`;
+}
+// 내가 등록한 음식 한 줄: 누르면 바로 양 입력, 오른쪽 ✎를 누르면 고치기·지우기
+function myFoodRow(f) {
+  return `<div class="myfood">${foodButton(f)}<button class="iconbtn" data-editfood="${esc(f.id)}" aria-label="${esc(f.name)} 고치기·지우기">✎</button></div>`;
 }
 
 function renderSheet() {
@@ -331,21 +342,26 @@ function renderSheet() {
 function searchView() {
   return `<input class="search" id="searchQ" type="search" placeholder="음식 이름 (예: 닭가슴살, ㄷㄱㅅ)" value="${esc(sh.query)}" aria-label="음식 이름 검색" autocomplete="off">
     <div id="results">${resultsHtml()}</div>
-    <button class="linkbtn" data-act="custom">+ 목록에 없는 음식 직접 등록하기</button>`;
+    <button class="linkbtn" data-act="custom">+ 목록에 없는 음식 직접 등록하기 (이름·칼로리만 적어도 돼요)</button>`;
 }
+const foodRow = (f) => (f.custom ? myFoodRow(f) : foodButton(f));
 function resultsHtml() {
   if (sh.query.trim()) {
     const found = searchFoods(sh.query);
+    // 검색해도 없으면 바로 등록할 수 있게 큰 버튼을 보여줘요 (검색한 이름이 그대로 채워져요)
+    const addBtn = `<button class="btn quickadd" data-act="custom">+ "${esc(sh.query.trim())}" 직접 등록하기</button>`;
     return found.length
-      ? `<div class="foodlist">${found.map(foodButton).join("")}</div>`
-      : `<p class="hint">"${esc(sh.query)}"에 맞는 음식이 없어요. 아래에서 직접 등록할 수 있어요.</p>`;
+      ? `<div class="foodlist">${found.map(foodRow).join("")}</div>`
+      : `<p class="hint">"${esc(sh.query)}"에 맞는 음식이 없어요. 이름과 칼로리만 적으면 바로 등록돼요.</p>${addBtn}`;
   }
-  // 검색어가 없으면: 최근 먹은 음식 + 분류별 전체 목록
-  const recent = data.recent.map(findFood).filter(Boolean).slice(0, 8);
-  let html = recent.length ? `<p class="grouplabel">최근 먹은 음식</p><div class="foodlist">${recent.map(foodButton).join("")}</div>` : "";
-  // 음식이 많아서 분류별로 접어두고, 누르면 펼쳐져요
+  // 검색어가 없으면: 내가 등록한 음식(펼쳐서) + 최근 먹은 음식 + 분류별 전체 목록
+  const mine = allFoods().filter((f) => f.custom);
+  let html = mine.length ? `<p class="grouplabel">내가 등록한 음식 <span class="hint">· ✎로 고치기·지우기</span></p><div class="foodlist">${mine.map(myFoodRow).join("")}</div>` : "";
+  const recent = data.recent.map(findFood).filter((f) => f && !f.custom).slice(0, 8);   // 내 음식은 위에 있으니 겹치지 않게 빼요
+  html += recent.length ? `<p class="grouplabel">최근 먹은 음식</p><div class="foodlist">${recent.map(foodButton).join("")}</div>` : "";
+  // 음식이 많아서 분류별로 접어두고, 누르면 펼쳐져요 (내가 등록한 음식은 위에 이미 있어서 빼요)
   html += `<p class="grouplabel">분류별로 보기</p>`;
-  const cats = [...new Set(allFoods().map((f) => f.cat))];
+  const cats = [...new Set(BUILTIN_FOODS.map((f) => f.cat))];
   for (const c of cats) {
     const list = allFoods().filter((f) => f.cat === c);
     html += `<details class="group"><summary>${esc(c)} <span>${list.length}</span></summary><div class="foodlist">${list.map(foodButton).join("")}</div></details>`;
@@ -360,11 +376,18 @@ function gramsNow() {
 }
 function amountView() {
   const f = sh.food;
-  const hasUnit = f.unit && f.unit.name !== "g";
+  const noW = !!f.unit?.noWeight;   // 무게 모르고 "1인분당 칼로리"로만 등록한 음식
+  const hasUnit = f.unit && f.unit.name !== "g" && !noW;   // 단위↔g 바꾸기 버튼은 무게를 알 때만
   const quick = sh.mode === "unit" ? [0.5, 1, 1.5, 2, 3] : [50, 100, 150, 200, 300];
+  // 성분 한 줄: 무게 모르는 음식은 "1인분당", 나머지는 "100g당"으로 보여줘요. 비워 둔 성분은 "-"로.
+  const p = f.per100;
+  const onlyKcal = CUSTOM_FIELDS.slice(1).every(([k]) => !p[k]);   // 칼로리만 적은 음식
+  const perLine = `${noW ? `1${esc(f.unit.name)}당` : "100g당"} ${fmtInt(p.kcal)}kcal` + (f.custom && onlyKcal
+    ? " (다른 성분은 안 적음)"
+    : ` · 탄 ${fmtNum(p.carbs)}g · 단 ${fmtNum(p.protein)}g · 지 ${fmtNum(p.fat)}g · 당 ${fmtNum(p.sugar)}g · 섬유 ${fmtNum(p.fiber)}g · 나트륨 ${fmtInt(p.sodium)}mg`);
   return `<div class="panel">
     <p class="foodtitle">${esc(f.name)}</p>
-    <p class="per100">100g당 ${fmtInt(f.per100.kcal)}kcal · 탄 ${fmtNum(f.per100.carbs)}g · 단 ${fmtNum(f.per100.protein)}g · 지 ${fmtNum(f.per100.fat)}g · 당 ${fmtNum(f.per100.sugar)}g · 섬유 ${fmtNum(f.per100.fiber)}g · 나트륨 ${fmtInt(f.per100.sodium)}mg</p>
+    <p class="per100">${perLine}</p>
     ${hasUnit ? `<div class="unitswitch" role="group" aria-label="단위"><button data-mode="unit" aria-pressed="${sh.mode === "unit"}">${esc(f.unit.name)} (${f.unit.g}g)</button><button data-mode="g" aria-pressed="${sh.mode === "g"}">g</button></div>` : ""}
     <div class="qtyrow">
       <div class="qtyin"><input id="qty" type="number" inputmode="decimal" min="0" step="any" value="${esc(sh.qty)}" aria-label="먹은 양"><span>${sh.mode === "unit" ? esc(f.unit.name) : "g"}</span></div>
@@ -385,7 +408,7 @@ function updateCalc() {
   const calc = $("calc");
   $("saveBtn").disabled = g <= 0;
   if (g <= 0) { calc.innerHTML = `<span class="line">먹은 양을 적으면 계산해 드려요.</span>`; return; }
-  const goal = calcTargets(data.profile);
+  const goal = goalFor(state.date);
   const others = entriesOf(state.date).filter((e) => e.id !== sh.editId);
   const before = totalsOf(others);
   const after = (k) => before[k] + amountOf(f.per100, g, k);
@@ -396,7 +419,7 @@ function updateCalc() {
   calc.innerHTML = `<span class="big">${fmtInt(amountOf(f.per100, g, "kcal"))}<small> kcal</small></span>
     <span class="line num">탄수화물 ${fmtNum(amountOf(f.per100, g, "carbs"))}g · 단백질 ${fmtNum(amountOf(f.per100, g, "protein"))}g · 지방 ${fmtNum(amountOf(f.per100, g, "fat"))}g · 나트륨 ${fmtInt(amountOf(f.per100, g, "sodium"))}mg</span>
     <span class="line">먹고 나면 오늘 ${change}</span>
-    <span class="formula">${fmtNum(f.per100.kcal)}kcal × ${fmtNum(g)}g ÷ 100</span>`;
+    <span class="formula">${f.unit?.noWeight ? `${fmtNum(f.per100.kcal)}kcal × ${fmtNum(g / 100)}${esc(f.unit.name)}` : `${fmtNum(f.per100.kcal)}kcal × ${fmtNum(g)}g ÷ 100`}</span>`;
 }
 function saveEntry() {
   const g = r1(gramsNow());
@@ -413,7 +436,7 @@ function saveEntry() {
   // 최근 먹은 음식 맨 앞으로
   data.recent = [f.id, ...data.recent.filter((id) => id !== f.id)].slice(0, 12);
   saveData(); render(); closeSheet();
-  toast(sh.editId ? "고쳤어요." : `${mealLabel(sh.meal)}에 ${f.name} ${fmtNum(g)}g 기록했어요.`);
+  toast(sh.editId ? "고쳤어요." : `${mealLabel(sh.meal)}에 ${f.name} ${f.unit?.noWeight ? amountLabel(entry) : fmtNum(g) + "g"} 기록했어요.`);
 }
 
 // --- 5-3. 목록에 없는 음식 등록 (과자 봉지 뒤 영양성분표 보고 입력) ---
@@ -421,30 +444,47 @@ const CUSTOM_FIELDS = [
   ["kcal", "열량 (kcal)"], ["carbs", "탄수화물 (g)"], ["protein", "단백질 (g)"], ["fat", "지방 (g)"],
   ["sugar", "당류 (g)"], ["fiber", "식이섬유 (g)"], ["sodium", "나트륨 (mg)"],
 ];
+// "얼마 기준이에요?" 고르는 칸. "g"은 100g 기준(포장지 영양성분표가 100g당일 때)
+const UNIT_CHOICES = [["인분", "1인분"], ["개", "1개"], ["봉지", "1봉지"], ["잔", "1잔"], ["g", "100g"]];
+const kcalLabel = (u) => `${u === "g" ? "100g" : "1" + u} 열량 (kcal)`;
+
 function customView() {
-  // 등록한 음식을 고칠 때는 원래 값을 미리 채워둬요 (단위가 있으면 그 단위 기준, 없으면 100g 기준)
+  // 간단 등록: 이름 + 기준(1인분·1개 등) + 칼로리만 적으면 끝. 나머지 성분은 "더 적기"를 펼쳐서 (선택)
+  // 등록한 음식을 고칠 때는 원래 값을 미리 채워둬요
   const ef = sh.editFood;
-  const base = ef ? (ef.unit && ef.unit.name !== "g" ? ef.unit.g : 100) : 100;
+  const u = ef ? ef.unit.name : "인분";
+  const noW = !!ef?.unit?.noWeight;
+  const base = ef ? (u !== "g" ? ef.unit.g : 100) : 100;   // 무게 모르는 음식은 1인분 = 100(계산용)이라 그대로 나와요
   const val = (k) => (ef ? r1((ef.per100[k] * base) / 100) : "");
-  return `<p class="hint">포장지의 영양성분표를 그대로 옮겨 적으면 돼요. "총 내용량 40g당"처럼 적혀 있으면 기준량에 40을 넣으세요.</p>
+  const choices = UNIT_CHOICES.some(([k]) => k === u) ? UNIT_CHOICES : [...UNIT_CHOICES, [u, "1" + u]];   // 예전에 직접 적은 단위도 고를 수 있게
+  const hasMore = ef && CUSTOM_FIELDS.slice(1).some(([k]) => ef.per100[k]);   // 성분을 적어 둔 음식이면 "더 적기"를 펼쳐서 보여줘요
+  return `<p class="hint">${ef ? "고친 내용은 이 음식으로 남긴 지난 기록에도 반영돼요." : "이름과 칼로리만 적으면 등록돼요. 다음부터는 목록 맨 위 '내가 등록한 음식'에서 누르기만 하면 돼요."}</p>
     <form class="form" id="customForm">
-      <label class="full">음식 이름<input id="c-name" required maxlength="40" value="${esc(ef ? ef.name : sh.query)}" placeholder="예: 편의점 닭가슴살 도시락"></label>
-      <div class="panel ai full">
-        <h4>성분을 모르면 AI에게 물어보기 (무료)</h4>
-        <p class="hint">① 질문 복사 → ② 챗GPT나 제미나이에 붙여넣기 → ③ AI 답을 통째로 복사해 아래 칸에 붙여넣으면 숫자가 채워져요. AI 값은 추정치라 저장 전에 한 번 확인하세요.</p>
-        <div class="row"><button type="button" class="btn" data-act="ai-copy">① 질문 복사</button></div>
-        <div class="row"><a class="btn" href="https://chatgpt.com/" target="_blank" rel="noopener">챗GPT 열기</a><a class="btn" href="https://gemini.google.com/app" target="_blank" rel="noopener">제미나이 열기</a></div>
-        <textarea id="c-prompt" readonly rows="4" hidden aria-label="복사할 질문"></textarea>
-        <textarea id="c-paste" rows="3" placeholder="③ AI 답을 여기에 붙여넣기" aria-label="AI 답 붙여넣기"></textarea>
-        <div class="row"><button type="button" class="btn" data-act="ai-fill">④ 붙여넣은 답으로 숫자 채우기</button></div>
-        <p class="hint" id="c-aistatus" role="status"></p>
+      <label class="full">음식 이름<input id="c-name" required maxlength="40" value="${esc(ef ? ef.name : sh.query.trim())}" placeholder="예: 학식 돈까스, 엄마 김치찌개"></label>
+      <div class="full fgroup"><span class="flabel">얼마 기준이에요?</span>
+        <div class="chips" role="radiogroup" aria-label="기준">${choices.map(([k, l]) => `<label class="rchip"><input type="radio" name="c-u" value="${esc(k)}" ${k === u ? "checked" : ""}><span>${esc(l)}</span></label>`).join("")}</div>
       </div>
-      <label>기준량 (g)<input class="mono" id="c-base" type="number" inputmode="decimal" min="1" step="any" value="${base}" required></label>
-      <label>&nbsp;<span class="hint" style="font-weight:400;padding-top:12px">이 양에 들어 있는 성분</span></label>
-      ${CUSTOM_FIELDS.map(([k, l]) => `<label>${l}<input class="mono" id="c-${k}" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="${val(k)}"></label>`).join("")}
-      <label>자주 먹는 단위 (선택)<input id="c-unit" maxlength="6" placeholder="예: 개, 봉지" value="${ef && ef.unit.name !== "g" ? esc(ef.unit.name) : ""}"></label>
-      <label>그 단위 무게 (g)<input class="mono" id="c-unitg" type="number" inputmode="decimal" min="1" step="any" placeholder="예: 40" value="${ef && ef.unit.name !== "g" ? ef.unit.g : ""}"></label>
-      <div class="row full" style="grid-column:1/-1"><button type="button" class="btn" data-act="back">← 돌아가기</button><button class="btn primary">${ef ? "고친 내용 저장" : "등록하고 양 입력"}</button></div>
+      <label><span id="c-klabel">${kcalLabel(u)}</span><input class="mono" id="c-kcal" type="number" inputmode="decimal" min="0" step="any" required placeholder="예: 650" value="${val("kcal")}"></label>
+      <label id="c-wlabel" ${u === "g" ? "hidden" : ""}>무게 (g, 몰라도 돼요)<input class="mono" id="c-weight" type="number" inputmode="decimal" min="1" step="any" placeholder="모르면 비우기" value="${ef && u !== "g" && !noW ? ef.unit.g : ""}"></label>
+      <details class="more full" ${hasMore ? "open" : ""}>
+        <summary>탄수화물·단백질 등도 적기 (선택)</summary>
+        <div class="form">
+          <p class="hint full">비워 둔 칸은 0으로 계산돼요. 위에서 고른 기준(1인분 등)에 들어 있는 양을 적어요.</p>
+          ${CUSTOM_FIELDS.slice(1).map(([k, l]) => `<label>${l}<input class="mono" id="c-${k}" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="${val(k)}"></label>`).join("")}
+          <div class="panel ai full">
+            <h4>성분을 모르면 AI에게 물어보기 (무료)</h4>
+            <p class="hint">① 질문 복사 → ② 챗GPT나 제미나이에 붙여넣기 → ③ AI 답을 통째로 복사해 아래 칸에 붙여넣으면 숫자가 채워져요. AI 값은 추정치라 저장 전에 한 번 확인하세요.</p>
+            <div class="row"><button type="button" class="btn" data-act="ai-copy">① 질문 복사</button></div>
+            <div class="row"><a class="btn" href="https://chatgpt.com/" target="_blank" rel="noopener">챗GPT 열기</a><a class="btn" href="https://gemini.google.com/app" target="_blank" rel="noopener">제미나이 열기</a></div>
+            <textarea id="c-prompt" readonly rows="4" hidden aria-label="복사할 질문"></textarea>
+            <textarea id="c-paste" rows="3" placeholder="③ AI 답을 여기에 붙여넣기" aria-label="AI 답 붙여넣기"></textarea>
+            <div class="row"><button type="button" class="btn" data-act="ai-fill">④ 붙여넣은 답으로 숫자 채우기</button></div>
+            <p class="hint" id="c-aistatus" role="status"></p>
+          </div>
+        </div>
+      </details>
+      <div class="row full"><button type="button" class="btn" data-act="back">← 돌아가기</button><button class="btn primary">${ef ? "고친 내용 저장" : "등록하고 양 입력"}</button></div>
+      ${ef ? `<div class="row full"><button type="button" class="btn danger" data-act="delete-food">${sh.confirmDelete ? "한 번 더 누르면 지워요" : "이 음식 목록에서 지우기"}</button></div>` : ""}
     </form>`;
 }
 // AI에게 보낼 질문. 답 형식을 정해두면 앱이 숫자를 읽기 쉬워요.
@@ -508,14 +548,20 @@ function fillFromAi(text, fromButton) {
     return;
   }
   for (const [k] of found) $("c-" + k).value = got[k];
-  if (got.weight > 0) {
-    $("c-base").value = got.weight;
-    if (!$("c-unit").value.trim()) $("c-unit").value = "인분";
-    $("c-unitg").value = got.weight;
-  }
+  // AI 답은 "1인분(또는 1개)" 기준이라, 100g이 골라져 있으면 1인분으로 바꿔요
+  const cur = document.querySelector('input[name="c-u"]:checked');
+  if (!cur || cur.value === "g") setUnitChoice("인분");
+  if (got.weight > 0) $("c-weight").value = got.weight;
   status.textContent = `${found.map(([, l]) => l.split(" ")[0]).join(", ")} 칸을 채웠어요.` +
-    (got.weight > 0 ? ` 기준량 ${got.weight}g.` : " 1인분 무게는 못 찾아서 기준량을 직접 확인해 주세요.");
+    (got.weight > 0 ? ` 1인분 무게 ${got.weight}g.` : " 1인분 무게는 못 찾았어요 (비워 둬도 괜찮아요).");
   toast(`${found.length}칸을 채웠어요. 확인하고 저장하세요.`);
+}
+// "얼마 기준이에요?" 칩을 바꾸면 칼로리 칸 이름도 바꾸고, 100g이면 무게 칸은 숨겨요
+function setUnitChoice(u) {
+  const r = document.querySelector(`input[name="c-u"][value="${u}"]`);
+  if (r) r.checked = true;
+  $("c-klabel").textContent = kcalLabel(u);
+  $("c-wlabel").hidden = u === "g";
 }
 async function copyAiPrompt() {
   const name = $("c-name").value.trim();
@@ -530,25 +576,39 @@ async function copyAiPrompt() {
 
 function saveCustom() {
   const name = $("c-name").value.trim();
-  const base = Number($("c-base").value);
-  if (!name || !(base > 0)) return toast("이름과 기준량을 적어 주세요.");
+  const u = document.querySelector('input[name="c-u"]:checked')?.value || "인분";
+  const w = Number($("c-weight").value);
+  if (!name) return toast("음식 이름을 적어 주세요.");
+  if ($("c-kcal").value.trim() === "") return toast("칼로리를 적어 주세요.");
+  // 앱은 모든 음식을 "100g당"으로 계산해요. 그래서 적은 기준을 100g당으로 바꿔서 저장해요.
+  //  - 100g 기준: 그대로
+  //  - 1인분/1개 + 무게를 앎: 그 무게 기준 → 100g당으로 환산
+  //  - 1인분/1개 + 무게 모름: "1인분 = 100(계산용 가짜 g)"으로 두고 noWeight 표시 (화면엔 g을 안 보여줘요)
+  let base, unit;
+  if (u === "g") { base = 100; unit = { name: "g", g: 100 }; }
+  else if (w > 0) { base = w; unit = { name: u, g: w }; }
+  else { base = 100; unit = { name: u, g: 100, noWeight: true }; }
   const per100 = {};
   for (const [k] of CUSTOM_FIELDS) per100[k] = r1(((Number($("c-" + k).value) || 0) * 100) / base);   // 기준량 → 100g당으로 바꾸기
-  const unitName = $("c-unit").value.trim();
-  const unitG = Number($("c-unitg").value);
   // 성분이 전부 0이면 실수일 가능성이 커서 한 번 확인해요 (물·제로음료면 한 번 더 누르면 저장돼요)
   if (Object.values(per100).every((v) => !v) && !sh.zeroOk) {
     sh.zeroOk = true;
     return toast("성분이 전부 0이에요. 맞으면 한 번 더 누르세요.");
   }
-  const unit = unitName && unitG > 0 ? { name: unitName, g: unitG } : { name: "g", g: 100 };
   let food;
   if (sh.editFood) {
     // 고치기: 같은 id를 그대로 쓰고, 이 음식으로 남긴 지난 기록도 새 성분으로 바꿔요
-    food = { ...sh.editFood, name, per100, unit };
+    const old = sh.editFood;
+    food = { ...old, name, per100, unit };
     delete food.custom; delete food.cat;
     data.customFoods = data.customFoods.map((f) => (f.id === food.id ? food : f));
-    for (const e of Object.values(data.entries)) if (e.foodId === food.id) Object.assign(e, { name, per100: { ...per100 }, unit });
+    for (const e of Object.values(data.entries)) {
+      if (e.foodId !== food.id) continue;
+      // "무게 모름"이 끼어 있으면 g이 가짜 숫자라서, 먹은 g 대신 "몇 인분"을 그대로 지켜요 (2인분은 계속 2인분)
+      const eu = e.unit || old.unit;
+      if (eu?.noWeight || unit.noWeight) e.grams = r1((e.grams / eu.g) * unit.g);
+      Object.assign(e, { name, per100: { ...per100 }, unit });
+    }
     saveData(); render();
     toast("고쳤어요. 이 음식으로 남긴 기록도 새 성분으로 바뀌었어요.");
     food = findFood(food.id);
@@ -556,10 +616,14 @@ function saveCustom() {
     food = { id: "c:" + newId(), name, per100, unit };
     data.customFoods.push(food);
     saveData();
+    toast("등록했어요. 다음부터 '내가 등록한 음식'에서 바로 고를 수 있어요.");
     food = findFood(food.id);
   }
-  sh.editFood = null; sh.zeroOk = false;
-  sh = { ...sh, step: "amount", food, mode: food.unit.name !== "g" ? "unit" : "g", qty: food.unit.name !== "g" ? "1" : "100" };
+  const fromList = sh.editFrom === "list";
+  sh.editFood = null; sh.editFrom = null; sh.zeroOk = false; sh.confirmDelete = false;
+  // 목록의 ✎에서 고쳤으면 목록으로, 아니면 바로 양 입력으로 넘어가요
+  if (fromList) sh = { ...sh, step: "search", food: null };
+  else sh = { ...sh, step: "amount", food, mode: food.unit.name !== "g" ? "unit" : "g", qty: food.unit.name !== "g" ? "1" : "100" };
   renderSheet();
 }
 
@@ -569,6 +633,7 @@ function settingsView() {
   return `<p class="hint">${data.profileSet ? "" : "처음 오셨네요. 내 정보를 넣으면 나에게 맞는 하루 목표를 계산해요. "}이 정보는 이 폰 안에만 저장되고 어디로도 보내지 않아요.</p>
     <form class="form" id="settingsForm">
       <label>몸무게 (kg)<input class="mono" id="s-weight" type="number" inputmode="decimal" min="30" max="200" step="0.1" value="${p.weight ?? ""}" placeholder="${guessWeight(p)} (미입력)"></label>
+      ${weightNote()}
       <label>키 (cm)<input class="mono" id="s-height" type="number" inputmode="decimal" min="120" max="220" step="0.1" value="${p.height}"></label>
       <label>만 나이<input class="mono" id="s-age" type="number" inputmode="numeric" min="10" max="100" value="${p.age}"></label>
       <label>성별<select id="s-sex"><option value="m" ${p.sex === "m" ? "selected" : ""}>남성</option><option value="f" ${p.sex === "f" ? "selected" : ""}>여성</option></select></label>
@@ -596,8 +661,12 @@ function settingsView() {
 }
 function readSettingsForm() {
   const w = Number($("s-weight").value);
+  const weight = w >= 30 && w <= 200 ? r1(w) : null;
   return {
-    weight: w >= 30 && w <= 200 ? r1(w) : null,
+    weight,
+    // 몸무게 숫자를 바꿨을 때만 "오늘 적음"으로 표시해요.
+    // (운동량만 바꾸고 저장했는데 옛 몸무게가 최근 체중 기록을 이기면 안 되니까요)
+    weightAt: weight !== data.profile.weight ? ymd(new Date()) : (data.profile.weightAt ?? null),
     height: Number($("s-height").value) || DEFAULT_PROFILE.height,
     age: Number($("s-age").value) || DEFAULT_PROFILE.age,
     sex: $("s-sex").value,
@@ -608,7 +677,7 @@ function readSettingsForm() {
 }
 function updateSettingsPreview() {
   const p = readSettingsForm();
-  const t = calcTargets(p);
+  const t = calcTargets({ ...p, weight: weightFor(ymd(new Date()), p).kg });
   $("settingsExplain").innerHTML =
     `기초대사량 <b>${fmtInt(t.bmr)}</b> × 운동량 <b>${p.activity}</b> = 하루 소비 <b>${fmtInt(t.tdee)}</b>kcal<br>` +
     `${goalLabel(p.calorieDelta)} → 목표 <b>${fmtInt(t.kcal)}</b>kcal${p.calorieDelta ? ` (일주일에 약 ${Math.abs(weeklyKg(p.calorieDelta))}kg ${p.calorieDelta < 0 ? "감량" : "증량"} 속도)` : ""}<br>` +
@@ -616,8 +685,8 @@ function updateSettingsPreview() {
     `식이섬유 <b>${t.fiber}</b>g 이상 · 당류 <b>${t.sugar}</b>g 이하 · 나트륨 <b>${fmtInt(t.sodium)}</b>mg 이하`;
 }
 function exportBackup() {
-  // 체중 기록·소비 계획은 따로 저장하지만, 백업 파일에는 weights·spend 칸으로 함께 넣어요 (기존 칸은 그대로)
-  const blob = new Blob([JSON.stringify({ ...data, weights, spend: spendBackup() }, null, 2)], { type: "application/json" });
+  // 체중 기록·소비 계획·운동 기록은 따로 저장하지만, 백업 파일에는 weights·spend·exercise 칸으로 함께 넣어요 (기존 칸은 그대로)
+  const blob = new Blob([JSON.stringify({ ...data, weights, spend: spendBackup(), exercise: exBackup() }, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = `Life-백업-${ymd(new Date())}.json`;
@@ -632,11 +701,12 @@ $("importInput").addEventListener("change", async (ev) => {
     const d = JSON.parse(await file.text());
     if (!d || typeof d.entries !== "object") throw new Error("bad");
     // weights 칸(체중)은 따로 떼어서 체중 저장 칸에 넣어요. 옛 백업엔 이 칸이 없으니 지금 체중 기록을 그대로 둬요.
-    // spend 칸(소비 계획)도 같은 방식이에요. 옛 백업엔 없으니 지금 소비 계획을 그대로 둬요.
-    const { weights: w, spend: sp, ...rest } = d;
+    // spend 칸(소비 계획)·exercise 칸(운동 기록)도 같은 방식이에요. 옛 백업엔 없으니 지금 것을 그대로 둬요.
+    const { weights: w, spend: sp, exercise: ex, ...rest } = d;
     localStorage.setItem(STORE_KEY, JSON.stringify(rest));
     if (w && typeof w === "object") { weights = cleanWeights(w); saveWeights(); }
     if (sp && typeof sp === "object") spendRestore(sp);
+    if (ex && typeof ex === "object") exRestore(ex);
     loadData(); render(); closeSheet(); toast("백업을 불러왔어요.");
   } catch {
     sh.error = "Life 앱 백업 파일이 아니에요."; renderSheet();
@@ -651,6 +721,7 @@ $("sheet").addEventListener("input", (ev) => {
   if (t.closest("#settingsForm")) updateSettingsPreview();
   if (t.id === "c-paste" && t.value.trim()) fillFromAi(t.value);
   if (t.closest("#customForm") && t.id !== "c-paste") sh.zeroOk = false;
+  if (t.name === "c-u") setUnitChoice(t.value);
 });
 $("sheet").addEventListener("change", (ev) => { if (ev.target.closest("#settingsForm")) updateSettingsPreview(); });
 $("sheet").addEventListener("submit", (ev) => {
@@ -667,6 +738,12 @@ $("sheet").addEventListener("click", (ev) => {
     sh = { ...sh, step: "amount", food: f, mode: hasUnit ? "unit" : "g", qty: hasUnit ? "1" : "100", confirmDelete: false };
     renderSheet(); $("qty")?.select(); return;
   }
+  const editBtn = ev.target.closest("[data-editfood]");
+  if (editBtn) {   // 목록의 ✎ → 바로 고치기 화면 (고치기·지우기가 여기 다 있어요)
+    const f = findFood(editBtn.dataset.editfood);
+    sh = { ...sh, step: "custom", editFood: f, food: f, editFrom: "list", zeroOk: false, confirmDelete: false };
+    renderSheet(); return;
+  }
   const mode = ev.target.closest("[data-mode]");
   if (mode && mode.dataset.mode !== sh.mode) {
     // 단위를 바꿔도 같은 양이 되도록 숫자를 바꿔줘요 (1공기 → 210g)
@@ -680,20 +757,33 @@ $("sheet").addEventListener("click", (ev) => {
 
   const act = ev.target.closest("[data-act]")?.dataset.act;
   if (act === "close") closeSheet();
-  else if (act === "back") { sh.step = sh.editFood ? "amount" : "search"; if (sh.editFood) sh.food = findFood(sh.editFood.id) || sh.food; sh.editFood = null; renderSheet(); }
-  else if (act === "custom") { sh.step = "custom"; renderSheet(); $("c-name")?.focus(); }
+  else if (act === "back") {
+    // 양 입력 화면에서 "성분 고치기"로 왔으면 양 입력으로, 그 밖에는 음식 고르기로 돌아가요
+    const toAmount = sh.editFood && sh.editFrom !== "list";
+    sh.step = toAmount ? "amount" : "search";
+    if (toAmount) sh.food = findFood(sh.editFood.id) || sh.food;
+    sh.editFood = null; sh.editFrom = null; sh.confirmDelete = false; renderSheet();
+  }
+  else if (act === "custom") { sh.step = "custom"; sh.editFood = null; sh.editFrom = null; sh.zeroOk = false; renderSheet(); (sh.query.trim() ? $("c-kcal") : $("c-name"))?.focus(); }
   else if (act === "save") saveEntry();
   else if (act === "delete-entry") { delete data.entries[sh.editId]; saveData(); render(); closeSheet(); toast("지웠어요."); }
   else if (act === "save-settings") { data.profile = readSettingsForm(); data.profileSet = true; saveData(); render(); closeSheet(); toast("내 기준을 저장했어요."); }
   else if (act === "ai-copy") copyAiPrompt();
   else if (act === "ai-fill") fillFromAi($("c-paste").value, true);
-  else if (act === "edit-food") { sh.editFood = sh.food; sh.zeroOk = false; sh.step = "custom"; renderSheet(); }
+  else if (act === "edit-food") { sh.editFood = sh.food; sh.editFrom = "amount"; sh.zeroOk = false; sh.confirmDelete = false; sh.step = "custom"; renderSheet(); }
   else if (act === "delete-food") {
-    if (!sh.confirmDelete) { sh.confirmDelete = true; renderSheet(); return; }
-    data.customFoods = data.customFoods.filter((f) => f.id !== sh.food.id);
-    data.recent = data.recent.filter((id) => id !== sh.food.id);
-    saveData(); toast(`${sh.food.name}을(를) 목록에서 지웠어요. 이미 남긴 기록은 그대로예요.`);
-    sh = { ...sh, step: "search", food: null, confirmDelete: false }; renderSheet();
+    const target = sh.editFood || sh.food;   // 고치기 화면에서도, 양 입력 화면에서도 지울 수 있어요
+    if (!sh.confirmDelete) {
+      sh.confirmDelete = true;
+      // 고치기 화면은 다시 그리면 적던 내용이 사라져서 버튼 글자만 바꿔요
+      if (sh.step === "custom") ev.target.closest("[data-act]").textContent = "한 번 더 누르면 지워요";
+      else renderSheet();
+      return;
+    }
+    data.customFoods = data.customFoods.filter((f) => f.id !== target.id);
+    data.recent = data.recent.filter((id) => id !== target.id);
+    saveData(); toast(`${target.name}을(를) 목록에서 지웠어요. 이미 남긴 기록은 그대로예요.`);
+    sh = { ...sh, step: "search", food: null, editFood: null, editFrom: null, confirmDelete: false }; renderSheet();
   }
   else if (act === "export") exportBackup();
   else if (act === "import") $("importInput").click();
@@ -705,7 +795,8 @@ $("sheet").addEventListener("click", (ev) => {
 //    - 체중은 식단 기록(kkini-note.v2)과 "다른 칸"(kkini-note.weight.v1)에 저장해요.
 //      그래서 체중 기능을 고치거나 지워도 기존 식단 기록은 전혀 영향을 받지 않아요.
 //    - 저장 모양: { "2026-11-22": 70.5, "2026-11-23": 70.3, ... }  (날짜: kg)
-//    - ⚙ 설정의 '몸무게'(목표 계산용)는 자동으로 바꾸지 않아요. 직접 바꾸면 돼요.
+//    - 목표 계산(열량·단백질)에는 "가장 최근에 적은 몸무게"를 써요. (아래 weightFor)
+//      ⚙ 설정의 '몸무게' 숫자 자체는 자동으로 덮어쓰지 않아요. 직접 적은 값은 그대로 남아요.
 // ---------------------------------------------------------------------
 const WEIGHT_KEY = "kkini-note.weight.v1";
 // 30~250kg 사이의 숫자만 남겨요 (잘못된 값이 들어와도 그래프가 깨지지 않게)
@@ -722,6 +813,37 @@ try { weights = cleanWeights(JSON.parse(localStorage.getItem(WEIGHT_KEY))); } ca
 function saveWeights() {
   try { localStorage.setItem(WEIGHT_KEY, JSON.stringify(weights)); }
   catch { toast("체중을 폰에 저장하지 못했어요."); }
+}
+
+// 목표 계산에 쓸 몸무게 고르기 → { kg, from, date }
+//   후보 ① 체중 기록: date(보고 있는 날짜) 이전 기록 중 가장 최근 것
+//   후보 ② ⚙ 설정 몸무게: 적은 날(weightAt). 예전에 저장한 값은 날짜가 없어서 "가장 오래된 값"으로 봐요
+//   → 둘 중 더 최근에 적은 쪽을 써요. 둘 다 없으면 키로 계산한 표준 체중(guessWeight).
+//   예) 설정 70kg(11월) + 체중 기록 68.5kg(12/13) → 12/13부터는 68.5kg로 계산
+//   지난 날짜를 보면 그날까지의 기록만 봐서, 살이 빠진 뒤에도 옛날 목표는 그때 몸무게 기준 그대로예요.
+function weightFor(date, p = data.profile) {
+  let logDate = null;
+  for (const k of Object.keys(weights)) if (k <= date && (!logDate || k > logDate)) logDate = k;
+  const setAt = p.weightAt || "";   // "" 는 어떤 날짜보다도 앞(오래됨)으로 비교돼요
+  const settingOk = !!p.weight && setAt <= date;
+  if (logDate && !(settingOk && setAt >= logDate)) return { kg: weights[logDate], from: "log", date: logDate };
+  if (p.weight) return { kg: p.weight, from: "setting", date: setAt || null };
+  return { kg: guessWeight(p), from: "guess", date: null };
+}
+// 그날 목표 = 그날 쓸 몸무게를 넣어서 calcTargets(nutrition.js) 계산
+const goalFor = (date) => calcTargets({ ...data.profile, weight: weightFor(date).kg });
+// 기준 줄에 보여줄 몸무게 글자
+function weightLabel(w) {
+  if (w.from === "log") { const d = parseYmd(w.date); return `${w.kg}kg(${d.getMonth() + 1}/${d.getDate()} 체중 기록)`; }
+  if (w.from === "setting") return `${w.kg}kg`;
+  return `몸무게 미입력(${w.kg}kg로 계산 중)`;
+}
+// ⚙ 설정 화면 몸무게 칸 아래 안내: 체중 기록 값으로 계산 중이면 알려줘요
+function weightNote() {
+  const w = weightFor(ymd(new Date()));
+  if (w.from !== "log") return "";
+  const d = parseYmd(w.date);
+  return `<p class="hint full" style="grid-column:1/-1">지금 목표는 <b>체중 기록의 최근 값 ${w.kg}kg</b>(${d.getMonth() + 1}월 ${d.getDate()}일)으로 계산하고 있어요. 체중을 새로 적으면 목표도 따라 바뀌어요. 위 칸 숫자를 바꿔서 저장하면 그 값을 써요.</p>`;
 }
 
 // 보고 있는 날짜(state.date)를 끝으로 7일짜리 그래프를 그려요
@@ -837,10 +959,15 @@ function weeklyHtml() {
 $("weightBox").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const raw = $("w-in").value.trim();
-  if (raw === "") { delete weights[state.date]; saveWeights(); renderWeight(); toast("이날 체중을 지웠어요."); return; }
+  // 체중이 바뀌면 목표(열량·단백질)도 바뀌니까 화면 전체를 다시 그려요 (render 안에서 renderWeight도 불러요)
+  if (raw === "") { delete weights[state.date]; saveWeights(); render(); toast("이날 체중을 지웠어요."); return; }
   const n = Number(raw);
   if (!(n >= 30 && n <= 250)) { toast("30~250kg 사이로 적어 주세요."); return; }
-  weights[state.date] = r1(n); saveWeights(); renderWeight(); toast("체중을 저장했어요.");
+  weights[state.date] = r1(n); saveWeights();
+  // 설정 몸무게를 적은 날과 같거나 더 뒤의 체중을 적었으면, 이제 체중 기록이 "더 최근 값"이에요.
+  // 설정의 몸무게 숫자는 그대로 두고, '적은 날' 표시만 지워서 오래된 값으로 돌려요.
+  if (data.profile.weightAt && state.date >= data.profile.weightAt) { data.profile.weightAt = null; saveData(); }
+  render(); toast("체중을 저장했어요. 목표 계산에도 반영돼요.");
 });
 
 // ---------------------------------------------------------------------

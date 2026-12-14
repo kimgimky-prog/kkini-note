@@ -37,7 +37,7 @@
 // 1. 기본값과 저장
 // ---------------------------------------------------------------------
 const SPEND_KEY = "kkini-note.spend.v1";
-const TAB_KEY = "kkini-note.tab";   // 마지막으로 본 탭 (식단/소비)
+const TAB_KEY = "kkini-note.tab";   // 마지막으로 본 탭 (식단/운동/소비)
 
 // 항목 목록. v = 계획 금액 (만원).
 //   save: 1 → 저축으로 셈,  inv: 1 → 투자 항목 표시(저축으로도 셈),  car: 1 → 차 관련 항목 표시
@@ -81,7 +81,8 @@ function defaultSpend() {
     sub: { start: 0, from: thisMonth(), goal: 0 },   // 청약통장: 시작 잔액, 그 잔액 기준 달, 목표 잔액
     memo: "",             // 내 메모 (목표, 가정, 규칙 등)
     months: {},           // 달별 점검 { "2026-12": { sal, actual: {항목id: 금액}, chk: {}, memo, p } }
-                          //   p (있을 때만) = 그 달에 따로 정한 계획 { salary, items: {항목id: {v}} }
+                          //   p (있을 때만) = 그 달에 따로 정한 계획 { salary, gross, items: {항목id: {v}} }
+                          //   gross = 세전 월급(참고용). 계산은 전부 세후(salary) 기준이에요. 없으면 빈칸.
   };
 }
 
@@ -121,7 +122,7 @@ function cleanPlan(p) {
   if (!p || typeof p !== "object") return null;
   const items = {};
   for (const it of defaultItems()) items[it.id] = { v: migrateV(it.id, p.items && p.items[it.id], p.plan) };
-  return { salary: num(p.salary), items };
+  return { salary: num(p.salary), gross: num(p.gross), items };
 }
 let S = defaultSpend();
 try { S = cleanSpend(JSON.parse(localStorage.getItem(SPEND_KEY))); } catch {}
@@ -171,7 +172,7 @@ function planKeyFor(k) {
 function basePlan() {
   const items = {};
   for (const i of S.items) items[i.id] = { v: i.v };
-  return { salary: S.salary, items };
+  return { salary: S.salary, gross: num(S.gross), items };
 }
 // 그 달에 쓸 계획 (읽기용)
 function planFor(k) { const pk = planKeyFor(k); return pk ? S.months[pk].p : basePlan(); }
@@ -244,7 +245,11 @@ function renderSpend() {
   <section class="sp-card" aria-labelledby="spCalcTitle">
     <h2 id="spCalcTitle">${monthName(curMonth).split(" ")[1]} 월급 계산판 <small>단위 만원</small></h2>
     <div class="sp-src" id="sp-src"><span id="sp-srctxt"></span><button type="button" class="addmini" id="sp-unown" hidden>따로 정한 것 지우기</button></div>
-    <label class="sp-salary">이 달 월급 (세후)${numIn('id="sp-salary"', pl.salary || "", "이 달 월급")}</label>
+    <div class="sp-salrow">
+      <label class="sp-salary">이 달 월급 (세후)${numIn('id="sp-salary"', pl.salary || "", "이 달 월급 세후")}</label>
+      <label class="sp-salary sp-gross"><span>세전 <small>(참고용)</small></span>${numIn('id="sp-gross"', pl.gross || "", "이 달 월급 세전")}</label>
+    </div>
+    <p class="hint" id="sp-tax" hidden></p>
     <table class="sp-table">
       <thead><tr><th>항목</th><th class="n">계획</th><th class="n">비율</th></tr></thead>
       <tbody>${its.map((i) => `<tr><td>${esc(i.name)}${i.inv ? '<span class="chip-s ok">투자</span>' : i.save ? '<span class="chip-s ok">저축</span>' : ""}${i.car ? '<span class="chip-s low">차</span>' : ""}</td>
@@ -324,6 +329,10 @@ function updateSpend() {
     : (pk ? `${monthName(pk)} 계획을 이어 쓰는 중이에요.` : "처음 계획을 쓰는 중이에요.") + " 여기서 고치면 이 달부터 바뀌어요.");
   $("sp-unown").hidden = pk !== curMonth;
   // (1) 계산판
+  // 세전과 세후가 둘 다 있으면 빠지는 돈(세금·4대보험 등)을 알려줘요
+  const gross = num(pl.gross), tax = $("sp-tax");
+  tax.hidden = !(gross > 0 && c.sal > 0 && gross >= c.sal);
+  if (!tax.hidden) tax.textContent = `세금·공제로 빠지는 돈 ${fm(gross - c.sal)}만원 (세전의 ${fm((gross - c.sal) / gross * 100)}%) · 아래 계산은 세후 기준이에요.`;
   for (const i of c.its) setText("sp-pct-" + i.id, c.sal ? fm(amt(i, pl) / c.sal * 100) + "%" : "–");
   setText("sp-sum", fm(c.sum));
   setText("sp-sumpct", c.sal ? fm(c.sum / c.sal * 100) + "%" : "–");
@@ -391,6 +400,7 @@ $("spendView").addEventListener("input", (ev) => {
   const t = ev.target, d = t.dataset;
   // 월급·항목 금액은 "이 달 계획"에 저장해요 (planForEdit가 필요하면 이 달 전용 계획을 만들어요)
   if (t.id === "sp-salary") planForEdit().salary = num(t.value);
+  else if (t.id === "sp-gross") planForEdit().gross = num(t.value);   // 세전은 보여주기만 하고 계산엔 안 써요
   else if (t.id === "sp-base") S.base = num(t.value);
   else if (d.item) planForEdit().items[d.item].v = num(t.value);
   else if (d.ratio) S.ratios[d.ratio] = num(t.value);
@@ -435,19 +445,22 @@ function goMonth(k) {
 }
 
 // ---------------------------------------------------------------------
-// 탭 바꾸기 (식단 / 소비)
+// 탭 바꾸기 (식단 / 운동 / 소비)
 //   body에 "tab-spend" 표시를 붙이면 style.css가 날짜 넘기기와 "+ 먹은 것 기록" 버튼을 숨겨요.
+//   운동 탭은 "tab-exercise" 표시: 날짜 넘기기는 그대로 두고, 버튼만 "+ 운동 기록"으로 바뀌어요 (exercise.css).
 // ---------------------------------------------------------------------
+const TAB_VIEWS = { food: "foodView", exercise: "exView", spend: "spendView" };
 function showTab(tab) {
-  const spend = tab === "spend";
-  $("foodView").hidden = spend;
-  $("spendView").hidden = !spend;
-  document.body.classList.toggle("tab-spend", spend);
+  if (!TAB_VIEWS[tab]) tab = "food";
+  for (const [t, id] of Object.entries(TAB_VIEWS)) $(id).hidden = t !== tab;
+  document.body.classList.toggle("tab-spend", tab === "spend");
+  document.body.classList.toggle("tab-exercise", tab === "exercise");
   document.querySelectorAll("[data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
-  if (spend) renderSpend();
+  if (tab === "spend") renderSpend();
+  if (tab === "exercise") renderExercise();
   try { localStorage.setItem(TAB_KEY, tab); } catch {}
 }
 document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { showTab(b.dataset.tab); window.scrollTo(0, 0); }));
 let startTab = "food";
-try { if (localStorage.getItem(TAB_KEY) === "spend") startTab = "spend"; } catch {}
+try { startTab = localStorage.getItem(TAB_KEY) || "food"; } catch {}
 showTab(startTab);
