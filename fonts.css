@@ -1,0 +1,29 @@
+/* =====================================================================
+   fonts.css : 앱 글꼴을 앱 안(fonts/ 폴더)에서 불러와요
+   ---------------------------------------------------------------------
+   - 예전에는 구글 글꼴 서버에서 받아 왔는데, 그러면
+     ① 인터넷이 느릴 때 글꼴을 기다리느라 첫 화면이 늦게 뜨고
+     ② 앱을 열 때마다 내 폰 주소(IP)가 구글로 전해져요.
+     그래서 글꼴 파일을 앱에 직접 넣었어요. 이제 앱은 다른 서버에 접속하지 않아요.
+   - font-display: swap → 글꼴이 아직 없으면 폰 기본 글꼴로 먼저 보여 주고,
+     글꼴이 도착하면 바꿔요. 그래서 글꼴 때문에 화면이 멈추지 않아요.
+   - 라이선스: 세 글꼴 모두 SIL Open Font License 1.1 (무료, 앱에 넣어 배포 가능)
+     · IBM Plex Sans KR / IBM Plex Mono : IBM 공식 배포 파일 그대로 (fonts/OFL-IBM-Plex.txt)
+     · Do Hyeon : 자주 쓰는 한글 2,350자 + 영문·숫자·기호만 남겨 가볍게 줄임 (fonts/OFL-Do-Hyeon.txt)
+===================================================================== */
+@font-face{font-family:"Do Hyeon";font-style:normal;font-weight:400;font-display:swap;
+  src:url("fonts/DoHyeon-Regular-subset.woff2") format("woff2")}
+
+@font-face{font-family:"IBM Plex Sans KR";font-style:normal;font-weight:400;font-display:swap;
+  src:url("fonts/IBMPlexSansKR-Regular.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Sans KR";font-style:normal;font-weight:500;font-display:swap;
+  src:url("fonts/IBMPlexSansKR-Medium.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Sans KR";font-style:normal;font-weight:600;font-display:swap;
+  src:url("fonts/IBMPlexSansKR-SemiBold.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Sans KR";font-style:normal;font-weight:700;font-display:swap;
+  src:url("fonts/IBMPlexSansKR-Bold.woff2") format("woff2")}
+
+@font-face{font-family:"IBM Plex Mono";font-style:normal;font-weight:500;font-display:swap;
+  src:url("fonts/IBMPlexMono-Medium.woff2") format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-style:normal;font-weight:600;font-display:swap;
+  src:url("fonts/IBMPlexMono-SemiBold.woff2") format("woff2")}
