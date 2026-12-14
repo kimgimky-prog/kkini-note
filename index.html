@@ -6,7 +6,7 @@
   - <body> 안쪽이 실제 화면이에요. 칸마다 id="..." 이름이 붙어 있고,
     app.js가 그 이름으로 칸을 찾아서 숫자를 채워 넣어요.
   - 맨 아래 <script>로 JavaScript 파일들을 순서대로 불러와요.
-    foods.js(음식 목록) → nutrition.js(목표 계산) → app.js(화면 동작) → spend.js(소비 탭)
+    foods.js(음식 목록) → nutrition.js(목표 계산) → app.js(화면 동작) → spend.js(소비 탭) → onboard.js(처음 켠 사람용 사용 안내)
 ===================================================================== -->
 <html lang="ko">
 <head>
@@ -29,6 +29,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="onboard.css">
 <style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}</style>
 </head>
 <body>
@@ -110,6 +111,7 @@
 <script src="nutrition.js"></script>
 <script src="app.js"></script>
 <script src="spend.js"></script>
+<script src="onboard.js"></script>
 <!-- APP-END -->
 </body>
 </html>
