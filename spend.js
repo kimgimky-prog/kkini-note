@@ -37,7 +37,8 @@
 //
 // ▶ 소비 설정 (2026-12 추가)
 //   - 소비 탭에서 ⚙를 누르면 식단용 "내 기준" 대신 "소비 설정" 창이 열려요(spendSettingsView).
-//   - 여기서 월급(세후·세전), 한 달 목표 소비, 기준 월급, 청약통장 잔액·목표를 정해요.
+//   - 여기서 월급(세후·세전), 실제 받은 월급, 한 달 목표 소비, 기준 월급, 청약통장 잔액·목표를 정해요.
+//   - 월급은 이 창에서만 바꿀 수 있어요. 소비 탭 본문의 월급은 보여주기만 하고, 누르면 이 창이 열려요.
 //   - 월급·세전·목표 소비는 달별 계획(p)에 저장돼요. 다음 달들도 따로 안 정하면 이어 써요.
 //   - 목표 소비(goal) = 한 달에 "쓰는 돈"(저축·투자 항목 빼고) 상한. 지출 내역 칸에서 얼마나 썼는지 막대로 보여요.
 //
@@ -397,7 +398,7 @@ function renderSpend() {
     <button type="button" class="sp-salshow" data-spset="1" aria-label="월급 바꾸기 (소비 설정 열기)">
       <span><small>이 달 월급 (세후)</small><b class="num" id="sp-salv"></b></span>
       <span class="sp-gross"><small>세전 (참고용)</small><b class="num" id="sp-grossv"></b></span>
-      <span class="sp-salgo">⚙ 바꾸기</span>
+      <span class="sp-salgo">⚙ 소비 설정에서 바꿔요</span>
     </button>
     <p class="hint" id="sp-tax" hidden></p>
     <p class="hint">금액 칸에 <b>3500+1200*2</b> 처럼 수식을 적으면, 칸을 벗어날 때 계산해서 넣어 줘요. <b>350만</b>, <b>3만5천</b>도 돼요.</p>
@@ -432,9 +433,11 @@ function renderSpend() {
   <section class="sp-card" aria-labelledby="spMonthTitle">
     <h2 id="spMonthTitle">${monthName(curMonth).split(" ")[1]} 점검 <small>월말에 실제 쓴 돈을 넣고 계획과 비교</small></h2>
     <p class="hint">"실제" 칸을 비워 두면 위 지출 내역 합계(흐린 숫자)로 계산해요. 월세·보험처럼 한 번에 나가는 돈은 직접 적어도 돼요.</p>
-    <div class="form">
-      <label class="full">실제 받은 월급 (원)${numIn('id="sp-actsal"', m.sal, "실제 받은 월급")}</label>
-    </div>
+    <!-- 월급은 ⚙ 소비 설정에서만 바꿔요 (KY 요청). 여기서는 보여주기만 해요. -->
+    <button type="button" class="sp-salshow sp-actshow" data-spset="1" aria-label="실제 받은 월급 바꾸기 (소비 설정 열기)">
+      <span><small>실제 받은 월급</small><b class="num">${isBlank(m.sal) ? "아직 안 적음" : won(num(m.sal))}</b></span>
+      <span class="sp-salgo">⚙ 소비 설정에서 바꿔요</span>
+    </button>
     <table class="sp-table">
       <thead><tr><th>항목</th><th class="n">계획</th><th class="n">실제</th><th class="n">차이</th></tr></thead>
       <tbody>${checkItems(curMonth).map((i) => `<tr><td>${esc(i.name)}</td><td class="n num">${wn(amt(i, pl))}</td>
@@ -478,6 +481,7 @@ function spendSettingsView() {
       <p class="hint full" style="grid-column:1/-1"><b>${monthName(curMonth)}</b> 기준이에요. 고치면 이 달부터 바뀌고, 다음 달들도 따로 안 정하면 이어 써요.</p>
       <label>월급 (세후, 원)${wonIn('id="ss-salary"', pl.salary, "월급 세후 원", "예: 2500000")}</label>
       <label>세전 (참고용, 원)${wonIn('id="ss-gross"', pl.gross, "월급 세전 원")}</label>
+      <label class="full">이 달 실제 받은 월급 (원, 월말 점검용)${wonIn('id="ss-actsal"', monthOf(curMonth).sal, "이 달 실제 받은 월급 원", "통장에 들어온 금액")}</label>
       <label class="full">한 달 목표 소비 (원, 비우면 안 씀)${wonIn('id="ss-goal"', pl.goal, "한 달 목표 소비 원", "저축·투자 빼고 쓰는 돈 상한")}</label>
       <p class="hint full" style="grid-column:1/-1">목표 소비 = 저축·투자 항목을 뺀 "쓰는 돈"의 한 달 상한이에요. 지출 내역 칸에 얼마나 썼는지 막대로 보여요.</p>
       <label class="full">기준 월급 (원) — 이보다 늘어난 남는 돈을 채권·금·주식에 나눠요${wonIn('id="ss-base"', S.base, "기준 월급 원")}</label>
@@ -505,6 +509,7 @@ $("sheet").addEventListener("input", (ev) => {
   if (t.id === "ss-salary") planForEdit().salary = v;
   else if (t.id === "ss-gross") planForEdit().gross = v;     // 세전은 보여주기만 하고 계산엔 안 써요
   else if (t.id === "ss-goal") planForEdit().goal = v;
+  else if (t.id === "ss-actsal") monthForEdit().sal = t.value.trim();   // 점검표용 (예전처럼 글자로 저장, 빈칸이면 "아직 안 적음")
   else if (t.id === "ss-base") S.base = v;
   else if (t.id === "ss-substart") S.sub.start = v;
   else if (t.id === "ss-subgoal") S.sub.goal = v;
@@ -742,7 +747,6 @@ $("spendView").addEventListener("input", (ev) => {
   if (d.item) planForEdit().items[d.item].v = num(t.value);
   else if (d.ratio) S.ratios[d.ratio] = num(t.value);
   else if (d.act) monthForEdit().actual[d.act] = t.value;
-  else if (t.id === "sp-actsal") monthForEdit().sal = t.value;
   else if (t.id === "sp-mmemo") monthForEdit().memo = t.value;
   else if (t.id === "sp-memo") S.memo = t.value;
   else return;
