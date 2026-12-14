@@ -266,6 +266,7 @@ body.tab-spend .datenav > :not(#settingsBtn), body.tab-spend .fab{display:none!i
 /* 소비 탭의 ⚙ 버튼은 "⚙ 소비 설정" 글자까지 보여줘요 */
 #settingsBtn.wide{width:auto;padding:0 10px;font-size:14px;gap:4px}
 .sp-goal .hint{margin:0}
+.sp-actshow b{font-size:19px}
 #sp-tax{margin:-4px 0 0}
 .sp-table{width:100%;border-collapse:collapse;font-size:14px}
 .sp-table th{font-size:12px;color:var(--muted);font-weight:600;text-align:left;padding:4px;border-bottom:1px solid var(--line)}
