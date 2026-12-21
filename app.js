@@ -400,6 +400,7 @@ function renderSheet() {
   else if (sh.step === "custom") s.innerHTML = sheetHead(sh.editFood ? "등록한 음식 고치기" : "목록에 없는 음식 등록") + customView();
   else if (sh.step === "settings") s.innerHTML = sheetHead("내 기준") + settingsView();
   else if (sh.step === "spend-settings") s.innerHTML = sheetHead("소비 설정") + spendSettingsView();
+  else if (sh.step === "backup") s.innerHTML = sheetHead("백업할 때가 됐어요") + backupRemindView();   // backup.js
   if (sh.step === "amount") updateCalc();
   if (sh.step === "settings") updateSettingsPreview();
 }
@@ -752,6 +753,7 @@ function settingsView() {
       <h4>백업</h4>
       <p class="hint">기록은 이 폰 안에만 저장돼요. 폰을 바꾸거나 앱을 지우기 전에 백업 파일을 저장해 두세요.</p>
       <p class="hint"><b>백업 파일에는 소비 계획의 금액과 메모도 들어가요.</b> 다른 사람에게 보내거나 인터넷·공개 저장소에 올리지 마세요.</p>
+      ${typeof backupStatusLine === "function" ? backupStatusLine() : ""}
       ${isInstallable
         ? `<div class="row"><button class="btn" data-act="export">백업 파일 저장</button><button class="btn" data-act="import">백업 불러오기</button></div>`
         : `<p class="hint">백업은 홈 화면에 설치한 앱에서 쓸 수 있어요.</p>`}
@@ -796,6 +798,9 @@ function exportBackup() {
   a.download = `Life-백업-${ymd(new Date())}.json`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  if (typeof markBackedUp === "function") markBackedUp();   // backup.js: 오늘부터 다시 1달 뒤에 알려요
+  if (sh.step === "backup") { closeSheet(); toast("백업 파일을 다운로드 폴더에 저장했어요."); }
+  else if (sh.step === "settings") renderSheet();   // "마지막 백업" 줄을 오늘로 바꿔 보여줘요
 }
 $("importInput").addEventListener("change", async (ev) => {
   const file = ev.target.files?.[0];

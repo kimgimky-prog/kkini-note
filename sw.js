@@ -5,10 +5,10 @@
 //   그래야 폰에 보관된 옛날 파일 대신 새 파일을 받아요.
 // ▶ 새 파일(.js, .css 등)을 만들면 아래 FILES 목록에도 꼭 넣어 주세요.
 // =====================================================================
-const VERSION = "kkini-v17";
+const VERSION = "kkini-v18";
 const FILES = [
   "./", "index.html", "fonts.css", "style.css", "onboard.css", "exercise.css",
-  "foods.js", "nutrition.js", "app.js", "exercise.js", "spend.js", "onboard.js",
+  "foods.js", "nutrition.js", "app.js", "exercise.js", "spend.js", "onboard.js", "backup.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png",
   "icons/icon-maskable-512.png", "icons/apple-touch-icon.png",
 ];
