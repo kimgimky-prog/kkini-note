@@ -369,3 +369,5 @@ details.more{border:1px solid var(--line);border-radius:var(--r);background:var(
 details.more summary{cursor:pointer;padding:12px 0;font-weight:600;font-size:14px;color:var(--accent)}
 details.more[open] summary{border-bottom:1px solid var(--line);margin-bottom:12px}
 details.more > .form{padding-bottom:12px}
+/* 백업 안내 창 (backup.js) */
+.bk-steps{margin:0 0 4px;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:14px}
