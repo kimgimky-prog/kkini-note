@@ -123,6 +123,58 @@ function searchFoods(query) {
     .slice(0, 40);
 }
 
+// --- 3-1. 빠른 기록 재료: 최근 먹은 음식 · 자주 먹는 음식 · 어제와 같은 식사 ---
+//    전부 이미 저장된 기록(entries)에서 그때그때 계산해요.
+//    그래서 새로 저장하는 칸이 없고, 기존 기록 구조(kkini-note.v2)도 그대로예요.
+const QUICK_DAYS = 30;   // "자주 먹는 음식"은 최근 30일 기록에서 세요
+const QUICK_MAX = 6;     // 각 칸에 최대 몇 개까지 보여줄지
+
+function quickFoods() {
+  const d = parseYmd(state.date); d.setDate(d.getDate() - QUICK_DAYS);
+  const since = ymd(d);
+  // 최근에 기록한 것부터 (createdAt = 기록 버튼을 누른 시각)
+  const list = Object.values(data.entries).filter((e) => e.foodId).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const last = new Map();    // 음식 id → 가장 최근 기록 (지난번에 먹은 양을 알려고)
+  const count = new Map();   // 음식 id → 최근 30일 동안 몇 번 먹었는지
+  for (const e of list) {
+    if (!last.has(e.foodId)) last.set(e.foodId, e);
+    if (e.date >= since) count.set(e.foodId, (count.get(e.foodId) || 0) + 1);
+  }
+  // 목록에서 지운 음식은 빼요 (findFood가 못 찾으면 null)
+  const pack = (id) => { const f = findFood(id); return f ? { f, g: last.get(id).grams, n: count.get(id) || 0 } : null; };
+  const recent = [...last.keys()].map(pack).filter(Boolean).slice(0, QUICK_MAX);
+  const shown = new Set(recent.map((x) => x.f.id));   // 최근 칸에 있는 건 자주 칸에서 빼요 (같은 게 두 번 안 보이게)
+  const often = [...count.entries()]
+    .filter(([id, n]) => n >= 2 && !shown.has(id))
+    .sort((a, b) => b[1] - a[1])
+    .map(([id]) => pack(id)).filter(Boolean).slice(0, QUICK_MAX);
+  return { recent, often };
+}
+
+// 보고 있는 날짜의 전날, 같은 끼니 기록
+const prevDayOf = (date) => { const d = parseYmd(date); d.setDate(d.getDate() - 1); return ymd(d); };
+const yesterdayMeal = (meal) => entriesOf(prevDayOf(state.date)).filter((e) => e.meal === meal);
+const dayWord = () => (state.date === ymd(new Date()) ? "어제" : "전날");   // 지난 날짜를 보고 있으면 "전날"
+// "김밥 외 2개 · 820kcal" 같은 짧은 요약
+function mealSummary(items) {
+  const kcal = items.reduce((s, e) => s + amountOf(e.per100, e.grams, "kcal"), 0);
+  return `${items[0].name}${items.length > 1 ? ` 외 ${items.length - 1}개` : ""} · ${fmtInt(kcal)}kcal`;
+}
+// 전날 같은 끼니를 그대로 복사해요. 먹은 양·성분도 전날 기록 그대로예요.
+function copyYesterday(meal) {
+  const src = yesterdayMeal(meal);
+  if (!src.length) return;
+  const now = Date.now();
+  src.forEach(({ id, ...e }, i) => {
+    data.entries[newId()] = { ...e, date: state.date, meal, createdAt: now + i };   // +i: 원래 순서대로 보이게
+  });
+  for (const e of src) bumpRecent(e.foodId);
+  saveData(); render();
+  toast(`${dayWord()} ${mealLabel(meal)} ${src.length}개를 그대로 넣었어요. 다른 게 있으면 눌러서 고치세요.`);
+}
+// 최근 먹은 음식 목록(data.recent)도 예전처럼 계속 채워 둬요 (기존 구조 유지)
+function bumpRecent(id) { if (id) data.recent = [id, ...data.recent.filter((x) => x !== id)].slice(0, 12); }
+
 // ---------------------------------------------------------------------
 // 4. 메인 화면 그리기
 // ---------------------------------------------------------------------
@@ -252,10 +304,17 @@ function render() {
           <button class="open" data-edit="${esc(e.id)}"><b>${esc(e.name)}</b><span class="num">${amountLabel(e)} · 단백질 ${fmtNum(amountOf(e.per100, e.grams, "protein"))}g</span></button>
           <div class="kc">${fmtInt(amountOf(e.per100, e.grams, "kcal"))}<small> kcal</small></div>
           <button class="del" data-del="${esc(e.id)}" aria-label="${esc(e.name)} 지우기">×</button>
-        </li>`).join("")}</ul>` : `<p class="empty">아직 기록이 없어요.</p>`}
+        </li>`).join("")}</ul>` : emptyMeal(m)}
     </section>`;
   }).join("");
   renderWeight();   // (5) 체중 칸 (아래 6번 부분)
+}
+
+// 비어 있는 끼니: 전날 같은 끼니 기록이 있으면 "그대로 넣기" 버튼 (한 번 누르면 끝)
+function emptyMeal(m) {
+  const yd = yesterdayMeal(m.key);
+  if (!yd.length) return `<p class="empty">아직 기록이 없어요.</p>`;
+  return `<button class="copyday" data-copy="${m.key}">↺ ${dayWord()} ${m.label} 그대로 넣기<span>${esc(mealSummary(yd))}</span></button>`;
 }
 
 // 메인 화면 버튼들
@@ -271,6 +330,8 @@ document.addEventListener("click", (ev) => {
   if (ev.target.closest("[data-open-settings]")) openSheet({ step: "settings" });
 });
 $("meals").addEventListener("click", (ev) => {
+  const copy = ev.target.closest("[data-copy]");
+  if (copy) return copyYesterday(copy.dataset.copy);
   const add = ev.target.closest("[data-add]");
   if (add) return openSheet({ step: "search", meal: add.dataset.add });
   const edit = ev.target.closest("[data-edit]");
@@ -278,9 +339,8 @@ $("meals").addEventListener("click", (ev) => {
     const e = data.entries[edit.dataset.edit];
     if (!e) return;
     const food = { id: e.foodId, name: e.name, per100: e.per100, unit: e.unit || { name: "g", g: 100 } };
-    // 무게 모르는 음식(1인분당 칼로리만 등록)은 g으로 보여줄 수 없어서 항상 단위로 열어요
-    const useUnit = food.unit.name !== "g" && (food.unit.noWeight || Number.isInteger((e.grams / food.unit.g) * 2));
-    return openSheet({ step: "amount", meal: e.meal, food, editId: edit.dataset.edit, mode: useUnit ? "unit" : "g", qty: String(useUnit ? r1(e.grams / food.unit.g) : e.grams) });
+    // 무게 모르는 음식(1인분당 칼로리만 등록)은 g으로 보여줄 수 없어서 항상 단위로 열어요 (qtyFor)
+    return openSheet({ step: "amount", meal: e.meal, food, editId: edit.dataset.edit, ...qtyFor(food, e.grams) });
   }
   const del = ev.target.closest("[data-del]");
   if (del) {
@@ -307,7 +367,9 @@ function openSheet(opts) {
   $("scrim").hidden = false;
   document.body.classList.add("locked");
   renderSheet();
-  if (sh.step === "search") setTimeout(() => $("searchQ")?.focus(), 50);
+  // 최근 먹은 음식이 있으면 검색 칸에 바로 커서를 두지 않아요.
+  // (폰 자판이 올라와서 최근·자주 먹는 음식 목록을 가려 버리니까요. 검색하고 싶으면 검색 칸을 누르면 돼요)
+  if (sh.step === "search" && !Object.keys(data.entries).length) setTimeout(() => $("searchQ")?.focus(), 50);
 }
 function closeSheet() { $("scrim").hidden = true; document.body.classList.remove("locked"); }
 $("scrim").addEventListener("click", (ev) => { if (ev.target === $("scrim")) closeSheet(); });
@@ -358,11 +420,22 @@ function resultsHtml() {
       ? `<div class="foodlist">${found.map(foodRow).join("")}</div>`
       : `<p class="hint">"${esc(sh.query)}"에 맞는 음식이 없어요. 이름과 칼로리만 적으면 바로 등록돼요.</p>${addBtn}`;
   }
-  // 검색어가 없으면: 내가 등록한 음식(펼쳐서) + 최근 먹은 음식 + 분류별 전체 목록
+  // 검색어가 없으면 맨 위부터: 방금 넣은 것 → 어제와 같은 식사 → 최근 먹은 음식 → 자주 먹는 음식
+  //                         → 내가 등록한 음식(펼쳐서) → 분류별 전체 목록
+  let html = "";
+  if (sh.added?.length) {
+    html += `<p class="added">✓ 방금 넣음: ${sh.added.map(esc).join(", ")} <button class="linkbtn" data-act="close">다 됐어요</button></p>`;
+  }
+  const yd = yesterdayMeal(sh.meal);
+  const mealEmpty = !entriesOf(state.date).some((e) => e.meal === sh.meal);   // 이미 적은 끼니엔 안 보여요 (두 번 들어가지 않게)
+  if (yd.length && mealEmpty) {
+    html += `<button class="copyday" data-copy="${sh.meal}">↺ ${dayWord()} ${mealLabel(sh.meal)} 그대로 넣기<span>${esc(mealSummary(yd))}</span></button>`;
+  }
+  const { recent, often } = quickFoods();
+  html += recent.length ? `<p class="grouplabel">최근 먹은 음식 <span class="hint">· + 누르면 지난번 양으로 바로 기록</span></p><div class="foodlist">${recent.map(quickRow).join("")}</div>` : "";
+  html += often.length ? `<p class="grouplabel">자주 먹는 음식 <span class="hint">· 최근 ${QUICK_DAYS}일</span></p><div class="foodlist">${often.map(quickRow).join("")}</div>` : "";
   const mine = allFoods().filter((f) => f.custom);
-  let html = mine.length ? `<p class="grouplabel">내가 등록한 음식 <span class="hint">· ✎로 고치기·지우기</span></p><div class="foodlist">${mine.map(myFoodRow).join("")}</div>` : "";
-  const recent = data.recent.map(findFood).filter((f) => f && !f.custom).slice(0, 8);   // 내 음식은 위에 있으니 겹치지 않게 빼요
-  html += recent.length ? `<p class="grouplabel">최근 먹은 음식</p><div class="foodlist">${recent.map(foodButton).join("")}</div>` : "";
+  html += mine.length ? `<p class="grouplabel">내가 등록한 음식 <span class="hint">· ✎로 고치기·지우기</span></p><div class="foodlist">${mine.map(myFoodRow).join("")}</div>` : "";
   // 음식이 많아서 분류별로 접어두고, 누르면 펼쳐져요 (내가 등록한 음식은 위에 이미 있어서 빼요)
   html += `<p class="grouplabel">분류별로 보기</p>`;
   const cats = [...new Set(BUILTIN_FOODS.map((f) => f.cat))];
@@ -371,6 +444,33 @@ function resultsHtml() {
     html += `<details class="group"><summary>${esc(c)} <span>${list.length}</span></summary><div class="foodlist">${list.map(foodButton).join("")}</div></details>`;
   }
   return html;
+}
+
+// 빠른 기록 한 줄: 이름을 누르면 지난번 양이 채워진 채로 양 입력,
+//                 오른쪽 "+"를 누르면 지난번 양 그대로 바로 기록 (창은 열린 채로 다음 음식을 고를 수 있어요)
+function quickRow(x) {
+  const lab = amountLabel({ grams: x.g, unit: x.f.unit });
+  const kcal = fmtInt(amountOf(x.f.per100, x.g, "kcal"));
+  return `<div class="qrow">
+    <button class="qopen" data-qopen="${esc(x.f.id)}" data-g="${x.g}"><b>${esc(x.f.name)}</b><span>지난번 ${esc(lab)} · ${kcal}kcal${x.n >= 2 ? ` · ${x.n}번` : ""}</span></button>
+    <button class="qadd" data-qadd="${esc(x.f.id)}" data-g="${x.g}" aria-label="${esc(x.f.name)} ${esc(lab)} 바로 기록">+</button>
+  </div>`;
+}
+// 양 입력 화면을 열 때 숫자 칸 모양 정하기: 단위로 딱 떨어지면 "1.5개", 아니면 "g"
+function qtyFor(f, g) {
+  const useUnit = f.unit && f.unit.name !== "g" && (f.unit.noWeight || Number.isInteger((g / f.unit.g) * 2));
+  return { mode: useUnit ? "unit" : "g", qty: String(useUnit ? r1(g / f.unit.g) : g) };
+}
+// "+" 버튼: 지난번 양 그대로 지금 고른 끼니에 바로 기록
+function quickAdd(id, g) {
+  const f = findFood(id);
+  if (!f || !(g > 0)) return;
+  data.entries[newId()] = { date: state.date, meal: sh.meal, foodId: f.id, name: f.name, grams: g, per100: { ...f.per100 }, unit: f.unit, createdAt: Date.now() };
+  bumpRecent(f.id);
+  saveData(); render();
+  sh.added = [...(sh.added || []), f.name];
+  $("results").innerHTML = resultsHtml();   // 검색 칸은 그대로 두고 목록만 다시 그려요
+  toast(`${mealLabel(sh.meal)}에 ${f.name} ${amountLabel({ grams: g, unit: f.unit })} 기록했어요.`);
 }
 
 // --- 5-2. 양 입력 ---
@@ -438,7 +538,7 @@ function saveEntry() {
     data.entries[newId()] = entry;
   }
   // 최근 먹은 음식 맨 앞으로
-  data.recent = [f.id, ...data.recent.filter((id) => id !== f.id)].slice(0, 12);
+  bumpRecent(f.id);
   saveData(); render(); closeSheet();
   toast(sh.editId ? "고쳤어요." : `${mealLabel(sh.meal)}에 ${f.name} ${f.unit?.noWeight ? amountLabel(entry) : fmtNum(g) + "g"} 기록했어요.`);
 }
@@ -735,6 +835,17 @@ $("sheet").addEventListener("submit", (ev) => {
 $("sheet").addEventListener("click", (ev) => {
   const meal = ev.target.closest("[data-meal]");
   if (meal) { sh.meal = meal.dataset.meal; renderSheet(); return; }
+  const copy = ev.target.closest("[data-copy]");
+  if (copy) { copyYesterday(copy.dataset.copy); closeSheet(); return; }
+  const qadd = ev.target.closest("[data-qadd]");
+  if (qadd) { quickAdd(qadd.dataset.qadd, Number(qadd.dataset.g)); return; }
+  const qopen = ev.target.closest("[data-qopen]");
+  if (qopen) {
+    const f = findFood(qopen.dataset.qopen);
+    if (!f) return;
+    sh = { ...sh, step: "amount", food: f, ...qtyFor(f, Number(qopen.dataset.g)), confirmDelete: false };
+    renderSheet(); $("qty")?.select(); return;
+  }
   const food = ev.target.closest("[data-food]");
   if (food) {
     const f = findFood(food.dataset.food);
